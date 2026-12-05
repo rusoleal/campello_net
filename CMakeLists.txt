@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 
 project(
     campello_net
-    VERSION 0.2.0
+    VERSION 0.3.0
     DESCRIPTION "Multiplayer networking library for the Campello game engine"
     LANGUAGES CXX
 )
@@ -42,6 +42,7 @@ set(CAMPELLO_NET_SOURCES
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     list(APPEND CAMPELLO_NET_SOURCES
         src/transport/udp_transport.cpp
+        src/transport/udp_socket.cpp
         src/discovery/lan_discovery.cpp
     )
 else()

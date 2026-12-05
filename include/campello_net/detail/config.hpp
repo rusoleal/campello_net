@@ -38,5 +38,5 @@
 
 // ── Version ──────────────────────────────────────────────────────────────────
 #define CAMPELLO_NET_VERSION_MAJOR 0
-#define CAMPELLO_NET_VERSION_MINOR 2
+#define CAMPELLO_NET_VERSION_MINOR 3
 #define CAMPELLO_NET_VERSION_PATCH 0

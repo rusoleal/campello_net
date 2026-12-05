@@ -18,6 +18,7 @@ set(CAMPELLO_NET_TEST_SOURCES
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
     list(APPEND CAMPELLO_NET_TEST_SOURCES
         test_discovery.cpp
+        test_udp_socket.cpp
     )
 else()
     list(APPEND CAMPELLO_NET_TEST_SOURCES
