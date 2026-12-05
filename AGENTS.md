@@ -63,6 +63,7 @@ campello_net/
 │   ├── transport/
 │   │   ├── i_transport.hpp              # Transport abstraction
 │   │   ├── udp_transport.hpp            # UDP implementation (Win32 + POSIX in one file)
+│   │   ├── udp_socket.hpp               # Plain UDP datagrams, no framing (OSC, Art-Net...)
 │   │   ├── emscripten_websocket_transport.hpp # Browser WebSocket transport (WASM only)
 │   │   ├── loopback_transport.hpp       # In-memory transport for testing
 │   │   ├── encrypted_transport.hpp      # ChaCha20-Poly1305 transport wrapper
@@ -90,6 +91,7 @@ campello_net/
 │   │   ├── address.cpp                  # Address parsing / formatting (all platforms)
 │   │   ├── packet.cpp                   # PacketHeader serialize / deserialize
 │   │   ├── udp_transport.cpp            # Platform socket code
+│   │   ├── udp_socket.cpp               # Plain UDP socket (Win32 + POSIX)
 │   │   ├── emscripten_websocket_transport.cpp # Browser WebSocket JS interop
 │   │   ├── loopback_transport.cpp       # Loopback hub + transport
 │   │   ├── encrypted_transport.cpp      # Encryption wrapper implementation
