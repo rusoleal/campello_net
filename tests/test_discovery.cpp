@@ -115,16 +115,17 @@ TEST_CASE("LanDiscovery advertiser can update player count") {
     REQUIRE(!received.empty());
     REQUIRE(received.back().current_players == 0);
 
-    // Update count
+    // Update count. A beacon sent before the change may still be in flight:
+    // wait for one that reports the new count.
     advertiser.set_current_players(3);
     received.clear();
 
-    for (int i = 0; i < 40; ++i) {
+    bool updated = false;
+    for (int i = 0; i < 40 && !updated; ++i) {
         advertiser.poll();
         listener.poll();
         std::this_thread::sleep_for(std::chrono::milliseconds(20));
-        if (!received.empty())
-            break;
+        updated = !received.empty() && received.back().current_players == 3;
     }
     REQUIRE(!received.empty());
     REQUIRE(received.back().current_players == 3);

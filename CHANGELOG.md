@@ -10,6 +10,9 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **`transport::UdpSocket`**: a plain UDP socket, datagrams in and out as they are, for protocols other programs speak (OSC, Art-Net, sACN) where `UdpTransport`'s packet header doesn't belong. Dual-stack (IPv6 taking IPv4-mapped addresses, IPv4 only where IPv6 is missing), non-blocking, with `receive_from()` waiting up to a timeout (`poll` / `WSAPoll`) so a listener thread can block on it. Options for `SO_REUSEADDR` (with `SO_REUSEPORT` where it exists) and `SO_BROADCAST`; `local_address()` reports a port the system picked. WinSock2 and BSD sockets; not built for Emscripten. Tests: `tests/test_udp_socket.cpp`.
 
+### Fixed
+- `LanDiscovery advertiser can update player count` (test) no longer fails when a beacon sent before the count changed arrives after it: it waits for a beacon with the new count.
+
 ## [0.2.0] - 2026-04-27
 
 ### Added
