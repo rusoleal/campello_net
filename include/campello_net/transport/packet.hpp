@@ -28,7 +28,7 @@ enum class PacketType : std::uint8_t {
 /// All multi-byte fields are in network (big-endian) byte order.
 /// Total header size is 16 bytes.
 struct PacketHeader {
-    static constexpr std::uint16_t PROTOCOL_ID = 0xCA17; ///< Magic protocol identifier.
+    static constexpr std::uint16_t PROTOCOL_ID = 0xCA18; ///< Magic protocol identifier (0xCA17 before 0.6.1: other sequencing).
     static constexpr std::size_t SIZE = 16;              ///< Header size in bytes.
 
     std::uint16_t protocol_id = PROTOCOL_ID; ///< Must match PROTOCOL_ID.
