@@ -1,6 +1,6 @@
 # campello_net
 
-[![Version](https://img.shields.io/badge/version-0.4.0-blue.svg)](https://github.com/rusoleal/campello_net/releases)
+[![Version](https://img.shields.io/badge/version-0.5.0-blue.svg)](https://github.com/rusoleal/campello_net/releases)
 
 Advanced multiplayer networking library for the [Campello](https://github.com/rusoleal/campello) game engine ecosystem.
 
@@ -69,7 +69,7 @@ Advanced multiplayer networking library for the [Campello](https://github.com/ru
 
 ### Service discovery (DNS-SD)
 
-`discovery::ServiceAdvertiser` publishes a service over multicast DNS, and `discovery::ServiceBrowser` finds services of a type: your own, or other devices' (Chromecasts are `_googlecast._tcp`). A service is reported once its host, port, TXT record and addresses are known. Callbacks fire inside `poll()`. macOS and iOS for now (the system's dns_sd); Windows, Android and Linux next (`SERVICE_DISCOVERY_PROPOSAL.md`). iOS apps list the types in `NSBonjourServices` and need `NSLocalNetworkUsageDescription`.
+`discovery::ServiceAdvertiser` publishes a service over multicast DNS, and `discovery::ServiceBrowser` finds services of a type: your own, or other devices' (Chromecasts are `_googlecast._tcp`). A service is reported once its host, port, TXT record and addresses are known. Callbacks fire inside `poll()`. The system's dns_sd on macOS and iOS; campello_net's own mDNS engine on Windows, Android and Linux, sharing port 5353 with the system's responder (`SERVICE_DISCOVERY_PROPOSAL.md`). iOS apps list the types in `NSBonjourServices` and need `NSLocalNetworkUsageDescription`.
 
 ```cpp
 #include <campello_net/discovery/service_discovery.hpp>
@@ -119,7 +119,7 @@ include(FetchContent)
 FetchContent_Declare(
   campello_net
   GIT_REPOSITORY https://github.com/rusoleal/campello_net.git
-  GIT_TAG        v0.4.0   # Pin to a release; use 'main' for latest
+  GIT_TAG        v0.5.0   # Pin to a release; use 'main' for latest
 )
 FetchContent_MakeAvailable(campello_net)
 

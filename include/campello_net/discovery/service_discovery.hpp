@@ -17,9 +17,10 @@ namespace systems::leal::campello_net::discovery {
 /// Poll-based, like the rest of campello_net: callbacks fire inside `poll()`,
 /// on the caller's thread, never on another one.
 ///
-/// Backends: the system's dns_sd on macOS and iOS. Windows (windns) and
-/// Android / Linux (campello_net's own mDNS engine) come next; until then
-/// `start()` fails there with an error saying so. Not built for Emscripten.
+/// Backends: the system's dns_sd on macOS and iOS; campello_net's own mDNS
+/// engine on Windows, Android and Linux (mdns_service.hpp). Not built for
+/// Emscripten. On Android, phones on Wi-Fi may drop incoming multicast until
+/// a multicast lock is held (not taken by campello_net yet).
 ///
 /// iOS apps need `NSLocalNetworkUsageDescription` and, in `NSBonjourServices`,
 /// every type they advertise or browse; macOS 15 asks for local network

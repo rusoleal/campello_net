@@ -21,6 +21,7 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
         test_service_discovery.cpp
         test_mdns_message.cpp
         test_mdns_engine.cpp
+        test_mdns_service.cpp
         test_udp_socket.cpp
     )
 else()

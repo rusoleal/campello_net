@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 
 project(
     campello_net
-    VERSION 0.4.0
+    VERSION 0.5.0
     DESCRIPTION "Multiplayer networking library for the Campello game engine"
     LANGUAGES CXX
 )
@@ -47,11 +47,13 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
         src/discovery/service_discovery_common.cpp
         src/discovery/mdns_message.cpp
         src/discovery/mdns_engine.cpp
+        src/discovery/mdns_socket.cpp
+        src/discovery/mdns_service.cpp
     )
     if(APPLE)
         list(APPEND CAMPELLO_NET_SOURCES src/discovery/service_discovery_apple.cpp)
     else()
-        list(APPEND CAMPELLO_NET_SOURCES src/discovery/service_discovery_unsupported.cpp)
+        list(APPEND CAMPELLO_NET_SOURCES src/discovery/service_discovery_mdns.cpp)
     endif()
 else()
     list(APPEND CAMPELLO_NET_SOURCES
@@ -71,6 +73,7 @@ target_include_directories(
 
 # Platform detection & compiler flags
 if(WIN32)
+    target_link_libraries(campello_net PUBLIC ws2_32 iphlpapi) # mDNS sockets and interfaces
     target_compile_definitions(campello_net PUBLIC CAMPELLO_NET_PLATFORM_WIN32)
 elseif(ANDROID)
     target_compile_definitions(campello_net PUBLIC CAMPELLO_NET_PLATFORM_ANDROID)
