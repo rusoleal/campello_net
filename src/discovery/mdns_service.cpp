@@ -18,6 +18,21 @@ std::uint32_t seed() {
     return random();
 }
 
+/// This host's mDNS name: the system's, unless it has none worth having
+/// (Android's is "localhost", the same on every device): then
+/// "campello-" and 6 random hex digits. A clash is renamed either way.
+std::string own_host_label(std::uint32_t random) {
+    std::string label = host_label(system_host_name());
+    if (label.empty() || label == "localhost") {
+        static const char* digits = "0123456789abcdef";
+        label = "campello-";
+        for (int i = 0; i < 6; ++i) {
+            label += digits[(random >> (4 * i)) & 0xF];
+        }
+    }
+    return label;
+}
+
 /// The engine and its sockets, pumped by poll().
 struct Link {
     Sockets sockets;
@@ -32,7 +47,7 @@ struct Link {
             hold.reset();
             return false;
         }
-        engine = std::make_unique<Engine>(host_label(system_host_name()), seed());
+        engine = std::make_unique<Engine>(own_host_label(seed()), seed());
         scan(Clock::now());
         return true;
     }
