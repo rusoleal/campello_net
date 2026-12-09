@@ -5,6 +5,11 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.4.0] - 2026-12-09
+
+### Added
+- **DNS-SD service discovery** (`discovery::ServiceAdvertiser`, `discovery::ServiceBrowser`; `SERVICE_DISCOVERY_PROPOSAL.md`): publish a service over multicast DNS with a TXT record, and browse for a type, with services reported once resolved (host, port, TXT, addresses) and found, updated and lost callbacks inside `poll()`. On macOS and iOS through the system's dns_sd, with every query on one daemon connection; addresses are looked up on every interface. Windows and Android / Linux are next; there `start()` fails and says so. Link-local IPv6 addresses are left out until `Address` carries an interface. Also `is_valid_service_type()`, `encode_txt()` and `decode_txt()`. Tests: `tests/test_service_discovery.cpp` (an advertiser and a browser in one process: found, TXT updated, lost; stopping from a callback).
+
 ## [0.3.0] - 2026-12-05
 
 ### Added

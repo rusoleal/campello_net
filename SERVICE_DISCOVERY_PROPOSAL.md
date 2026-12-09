@@ -1,6 +1,6 @@
 # Service discovery (DNS-SD over mDNS): proposal
 
-**Status: proposed, for discussion.** Asked for by campello_fui's network viewers (its `docs/VIEWERS.md`, D-050): viewers advertise themselves and wait; the app browses for them, and for Chromecasts, and connects.
+**Status: agreed; step 1 (the API and the Apple backend) built in 0.4.0.** Asked for by campello_fui's network viewers (its `docs/VIEWERS.md`, D-050): viewers advertise themselves and wait; the app browses for them, and for Chromecasts, and connects.
 
 ## Why not `LanDiscovery`
 
