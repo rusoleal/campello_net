@@ -5,7 +5,7 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
-## [0.7.0] - unreleased
+## [0.7.0] - 2026-12-09
 
 ### Added
 - **Android's Wi-Fi multicast lock.** Many phones drop incoming multicast on Wi-Fi unless an app holds a `WifiManager.MulticastLock`, so service discovery found nothing there. `campello_net::android::set_java_vm(vm, context)` (`campello_net/android/java_vm.hpp`) gives campello_net the Java VM, and it holds the lock while any `ServiceAdvertiser` or `ServiceBrowser` runs, letting it go when the last stops. `context` is optional: without it, the app's `Application` is used. The app needs the `CHANGE_WIFI_MULTICAST_STATE` permission; without it, or without the VM, discovery goes on as before. `multicast_lock_held()` says whether it's held.
