@@ -81,7 +81,8 @@ campello_net/
 │   │   └── lag_compensator.hpp          # Lag compensation / rewind tick history
 │   ├── discovery/
 │   │   ├── lan_discovery.hpp            # UDP broadcast LAN service discovery
-│   │   └── service_discovery.hpp        # DNS-SD (mDNS) advertise and browse
+│   │   ├── service_discovery.hpp        # DNS-SD (mDNS) advertise and browse
+│   │   └── mdns_*.hpp                   # Our own mDNS engine (message, engine, socket, service)
 │   ├── crypto/
 │   │   ├── chachapoly.hpp               # ChaCha20-Poly1305 (RFC 8439)
 │   │   └── hmac_sha256.hpp              # HMAC-SHA256 helper
@@ -101,7 +102,11 @@ campello_net/
 │   │   ├── lan_discovery.cpp            # Beacon broadcast + listen
 │   │   ├── service_discovery_common.cpp # Service types, TXT records
 │   │   ├── service_discovery_apple.cpp  # dns_sd (macOS, iOS)
-│   │   └── service_discovery_unsupported.cpp # Elsewhere, until their backends
+│   │   ├── service_discovery_mdns.cpp   # Windows, Android, Linux: the mDNS engine
+│   │   ├── mdns_message.cpp             # DNS wire format
+│   │   ├── mdns_engine.cpp              # Probing, answering, browsing (no sockets)
+│   │   ├── mdns_socket.cpp              # Port 5353, interfaces, IP_PKTINFO
+│   │   └── mdns_service.cpp             # The engine on real sockets
 │   ├── prediction/
 │   │   └── lag_compensator.cpp          # Rewind tick + snapshot lookup
 │   ├── crypto/
