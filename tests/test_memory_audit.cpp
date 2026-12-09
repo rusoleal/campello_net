@@ -4,6 +4,7 @@
 #include <campello_net/serialization/bit_stream.hpp>
 #include <campello_net/transport/loopback_transport.hpp>
 #include <catch2/catch_test_macros.hpp>
+#include <cstddef>
 #include <cstdint>
 #include <cstdlib>
 #include <thread>
@@ -63,7 +64,9 @@ struct MallocCounter {
         _CrtMemDifference(&diff, &before, &after);
         // Net bytes, as elsewhere: memory freed in the window (acknowledged
         // packets) mustn't wrap around.
-        return diff.lSizes[_NORMAL_BLOCK] > 0 ? static_cast<std::size_t>(diff.lSizes[_NORMAL_BLOCK]) : 0;
+        // lSizes is unsigned: a decrease wrapped around, read it signed.
+        const auto net = static_cast<std::ptrdiff_t>(diff.lSizes[_NORMAL_BLOCK]);
+        return net > 0 ? static_cast<std::size_t>(net) : 0;
 #else
         struct mallinfo2 after = mallinfo2();
         return static_cast<std::size_t>(after.uordblks > before.uordblks ? after.uordblks - before.uordblks : 0);
