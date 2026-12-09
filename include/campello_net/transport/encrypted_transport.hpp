@@ -31,6 +31,12 @@ public:
     /// @param inner The underlying transport (e.g., UdpTransport).
     /// @param key 32-byte ChaCha20-Poly1305 key.
     explicit EncryptedTransport(std::unique_ptr<ITransport> inner, std::span<const std::uint8_t> key);
+
+    /// @brief Wrap an inner transport with a key for each direction, as a
+    /// key exchange gives them (`pairing::SessionKeys`: the initiator is the
+    /// client). Fresh keys per connection: the nonce counters start at 0.
+    EncryptedTransport(std::unique_ptr<ITransport> inner, std::span<const std::uint8_t, 32> client_to_server,
+                       std::span<const std::uint8_t, 32> server_to_client);
     ~EncryptedTransport() override;
 
     EncryptedTransport(const EncryptedTransport&) = delete;

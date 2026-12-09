@@ -13,6 +13,7 @@ set(CAMPELLO_NET_TEST_SOURCES
     test_network_time.cpp
     test_memory_audit.cpp
     test_crypto.cpp
+    test_pairing.cpp
 )
 
 if(NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
@@ -37,6 +38,8 @@ target_link_libraries(campello_net_tests
         campello::net
         Catch2::Catch2WithMain
 )
+# The vendored Monocypher, to cross-check our own crypto against it.
+target_include_directories(campello_net_tests PRIVATE ${PROJECT_SOURCE_DIR}/src/crypto)
 
 include(Catch)
 catch_discover_tests(campello_net_tests)

@@ -207,4 +207,35 @@ void hmac_sha256(const std::uint8_t* key, std::size_t key_len, const std::uint8_
     sha256_final(outer, out_mac);
 }
 
+void hkdf_sha256(std::span<const std::uint8_t> salt, std::span<const std::uint8_t> ikm,
+                 std::span<const std::uint8_t> info, std::span<std::uint8_t> out) noexcept {
+    // Extract. An absent salt is HashLen zeros.
+    std::uint8_t zeros[32] = {};
+    std::uint8_t prk[32];
+    hmac_sha256(salt.empty() ? zeros : salt.data(), salt.empty() ? sizeof(zeros) : salt.size(), ikm.data(), ikm.size(),
+                prk);
+
+    // Expand: T(i) = HMAC(PRK, T(i-1) || info || i).
+    std::uint8_t block[32 + 256 + 1];
+    std::uint8_t t[32];
+    std::size_t t_len = 0;
+    const std::size_t info_len = info.size() < 256 ? info.size() : 256;
+    std::size_t done = 0;
+    for (std::uint8_t i = 1; done < out.size() && i != 0; ++i) {
+        std::size_t n = 0;
+        for (std::size_t j = 0; j < t_len; ++j)
+            block[n++] = t[j];
+        for (std::size_t j = 0; j < info_len; ++j)
+            block[n++] = info[j];
+        block[n++] = i;
+        hmac_sha256(prk, sizeof(prk), block, n, t);
+        t_len = sizeof(t);
+        for (std::size_t j = 0; j < sizeof(t) && done < out.size(); ++j)
+            out[done++] = t[j];
+    }
+    volatile std::uint8_t* wipe = prk;
+    for (std::size_t j = 0; j < sizeof(prk); ++j)
+        wipe[j] = 0;
+}
+
 } // namespace systems::leal::campello_net::crypto

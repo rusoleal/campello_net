@@ -1,6 +1,6 @@
 # campello_net
 
-[![Version](https://img.shields.io/badge/version-0.5.0-blue.svg)](https://github.com/rusoleal/campello_net/releases)
+[![Version](https://img.shields.io/badge/version-0.6.0-blue.svg)](https://github.com/rusoleal/campello_net/releases)
 
 Advanced multiplayer networking library for the [Campello](https://github.com/rusoleal/campello) game engine ecosystem.
 
@@ -106,6 +106,32 @@ if (auto n = socket.receive_from(buffer, from, std::chrono::milliseconds(100))) 
 }
 ```
 
+### Pairing and encrypted sessions
+
+Two devices pair once with a short code: one shows it, the person types it into the other (`PAIRING_PROPOSAL.md`). A one-round PAKE (CPace with X25519) gives both the same pairing key only if the codes matched, without letting an eavesdropper test codes offline. Every connection then runs a Noise `NNpsk0` handshake with that key, for fresh keys and forward secrecy, and wraps its transport in `EncryptedTransport`. Socket-free: each side makes and reads bytes, which you send over your transport before encrypting it. The curve arithmetic is Monocypher's (vendored, BSD-2-Clause or CC0).
+
+```cpp
+#include <campello_net/pairing.hpp>
+
+using namespace systems::leal::campello_net;
+
+// Once. The viewer shows pairing::random_code(); the app is given it.
+pairing::PairingInitiator app(code, "app-id");          pairing::PairingResponder viewer(code, "viewer-id");
+send(app.start());                                      send(*viewer.reply(received));
+auto paired = app.finish(received);                     // viewer.result(): its copy
+
+// Every connection, the first included.
+pairing::SessionInitiator session(paired->key, "app-id", paired->peer_id);
+send(session.start());
+// viewer: SessionResponder::initiator_id(received) names the app, to look its key up;
+//         SessionResponder(key, "viewer-id").reply(received): nothing if the code was wrong.
+auto keys = session.finish(received);
+transport::EncryptedTransport encrypted(std::move(inner), keys->initiator_to_responder,
+                                        keys->responder_to_initiator);
+```
+
+Keep a pairing key only once a session with it succeeds, and limit attempts on the side that shows the code.
+
 ---
 
 ## 📦 Installation
@@ -119,7 +145,7 @@ include(FetchContent)
 FetchContent_Declare(
   campello_net
   GIT_REPOSITORY https://github.com/rusoleal/campello_net.git
-  GIT_TAG        v0.5.0   # Pin to a release; use 'main' for latest
+  GIT_TAG        v0.6.0   # Pin to a release; use 'main' for latest
 )
 FetchContent_MakeAvailable(campello_net)
 

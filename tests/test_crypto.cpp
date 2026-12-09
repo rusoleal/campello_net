@@ -118,3 +118,45 @@ TEST_CASE("ChaCha20-Poly1305 derive_keys", "[crypto]") {
     REQUIRE(s2c != master_key);
     REQUIRE(c2s != s2c);
 }
+
+// Monocypher (vendored for curves) has an audited ChaCha20-Poly1305: ours must
+// agree with it on every key and length, not only the RFC's one vector (whose
+// key hid a wrong Poly1305 clamp until 0.6.0).
+#include "third_party/monocypher/monocypher.h"
+
+TEST_CASE("ChaCha20-Poly1305 agrees with Monocypher across keys and lengths", "[crypto]") {
+    std::uint32_t seed = 12345;
+    auto next = [&]() {
+        seed = seed * 1664525u + 1013904223u;
+        return static_cast<std::uint8_t>(seed >> 24);
+    };
+    for (int round = 0; round < 64; ++round) {
+        std::uint8_t key[32];
+        std::uint8_t nonce[12];
+        for (auto& b : key)
+            b = next();
+        for (auto& b : nonce)
+            b = next();
+        const std::size_t aad_len = next() % 40;
+        const std::size_t len = static_cast<std::size_t>(next()) % 200;
+        std::vector<std::uint8_t> aad(aad_len + 1);
+        std::vector<std::uint8_t> plain(len + 1);
+        for (auto& b : aad)
+            b = next();
+        for (auto& b : plain)
+            b = next();
+
+        std::vector<std::uint8_t> ours(len + ChaCha20Poly1305::TAG_SIZE);
+        REQUIRE(ChaCha20Poly1305::seal(key, nonce, aad.data(), aad_len, plain.data(), len, ours.data(), ours.size()));
+        std::vector<std::uint8_t> theirs(len + 1);
+        std::uint8_t mac[16];
+        crypto_aead_ctx ctx;
+        crypto_aead_init_ietf(&ctx, key, nonce);
+        crypto_aead_write(&ctx, theirs.data(), mac, aad.data(), aad_len, plain.data(), len);
+
+        INFO("aad " << aad_len << ", length " << len);
+        REQUIRE(std::vector<std::uint8_t>(ours.begin(), ours.begin() + static_cast<std::ptrdiff_t>(len)) ==
+                std::vector<std::uint8_t>(theirs.begin(), theirs.begin() + static_cast<std::ptrdiff_t>(len)));
+        REQUIRE(std::vector<std::uint8_t>(ours.end() - 16, ours.end()) == std::vector<std::uint8_t>(mac, mac + 16));
+    }
+}

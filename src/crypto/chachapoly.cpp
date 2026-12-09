@@ -119,16 +119,16 @@ void poly1305_init(Poly1305State& st, const std::uint8_t key[32]) noexcept {
     std::memset(&st, 0, sizeof(st));
 
     // Clamp r per RFC 8439: top 4 bits clear at bytes 3,7,11,15;
-    // bottom bit clear at bytes 4,8,12.
+    // bottom two bits clear at bytes 4,8,12.
     std::uint8_t clamped[16];
     std::memcpy(clamped, key, 16);
     clamped[3] &= 0x0f;
     clamped[7] &= 0x0f;
     clamped[11] &= 0x0f;
     clamped[15] &= 0x0f;
-    clamped[4] &= 0xfe;
-    clamped[8] &= 0xfe;
-    clamped[12] &= 0xfe;
+    clamped[4] &= 0xfc;
+    clamped[8] &= 0xfc;
+    clamped[12] &= 0xfc;
 
     std::uint32_t t0 = load32le(clamped + 0);
     std::uint32_t t1 = load32le(clamped + 4);
@@ -301,19 +301,52 @@ void poly1305_finish(Poly1305State& st, std::uint8_t mac[16]) noexcept {
         st.h[1] += c;
     }
 
-    // Pack low 128 bits of h into a 16-byte little-endian integer,
-    // then add s (pad) and store the result as the tag.
-    std::uint8_t h_packed[16];
-    store32le(h_packed + 0, (st.h[0] >> 0) | (st.h[1] << 26));
-    store32le(h_packed + 4, (st.h[1] >> 6) | (st.h[2] << 20));
-    store32le(h_packed + 8, (st.h[2] >> 12) | (st.h[3] << 14));
-    store32le(h_packed + 12, (st.h[3] >> 18) | ((st.h[4] & 0x00ffffff) << 8));
+    // Carry fully: limbs back to 26 bits, the excess over 2^130 folded in (* 5).
+    std::uint32_t h0 = st.h[0], h1 = st.h[1], h2 = st.h[2], h3 = st.h[3], h4 = st.h[4];
+    std::uint32_t c = h1 >> 26;
+    h1 &= 0x3ffffff;
+    h2 += c;
+    c = h2 >> 26;
+    h2 &= 0x3ffffff;
+    h3 += c;
+    c = h3 >> 26;
+    h3 &= 0x3ffffff;
+    h4 += c;
+    c = h4 >> 26;
+    h4 &= 0x3ffffff;
+    h0 += c * 5;
+    c = h0 >> 26;
+    h0 &= 0x3ffffff;
+    h1 += c;
 
+    // g = h - p = h + 5 - 2^130; keep it if h >= p (no borrow), in constant time.
+    std::uint32_t g0 = h0 + 5;
+    c = g0 >> 26;
+    g0 &= 0x3ffffff;
+    std::uint32_t g1 = h1 + c;
+    c = g1 >> 26;
+    g1 &= 0x3ffffff;
+    std::uint32_t g2 = h2 + c;
+    c = g2 >> 26;
+    g2 &= 0x3ffffff;
+    std::uint32_t g3 = h3 + c;
+    c = g3 >> 26;
+    g3 &= 0x3ffffff;
+    const std::uint32_t g4 = h4 + c - (1u << 26);
+    const std::uint32_t keep_g = (g4 >> 31) - 1u; // all ones if no borrow
+    h0 = (h0 & ~keep_g) | (g0 & keep_g);
+    h1 = (h1 & ~keep_g) | (g1 & keep_g);
+    h2 = (h2 & ~keep_g) | (g2 & keep_g);
+    h3 = (h3 & ~keep_g) | (g3 & keep_g);
+    h4 = (h4 & ~keep_g) | (g4 & keep_g);
+
+    // tag = (h + s) mod 2^128.
+    const std::uint32_t w[4] = {h0 | (h1 << 26), (h1 >> 6) | (h2 << 20), (h2 >> 12) | (h3 << 14),
+                                (h3 >> 18) | (h4 << 8)};
     std::uint64_t u = 0;
-    for (int i = 0; i < 16; i += 4) {
-        std::uint32_t word = load32le(h_packed + i);
-        u += static_cast<std::uint64_t>(word) + st.pad[i / 4];
-        store32le(mac + i, static_cast<std::uint32_t>(u));
+    for (int i = 0; i < 4; ++i) {
+        u += static_cast<std::uint64_t>(w[i]) + st.pad[i];
+        store32le(mac + 4 * i, static_cast<std::uint32_t>(u));
         u >>= 32;
     }
 }
