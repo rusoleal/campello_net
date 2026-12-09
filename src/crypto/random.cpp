@@ -6,8 +6,9 @@
 #ifndef NOMINMAX
 #define NOMINMAX
 #endif
-#include <bcrypt.h>
 #include <windows.h>
+// After windows.h, which defines the types it uses.
+#include <bcrypt.h>
 #elif defined(__EMSCRIPTEN__)
 #include <unistd.h>
 #elif defined(__APPLE__) || defined(__ANDROID__)
