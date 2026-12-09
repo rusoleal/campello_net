@@ -26,6 +26,7 @@
 #include <chrono>
 #include <cmath>
 #include <cstring>
+#include <map>
 #include <string>
 #include <vector>
 
@@ -66,6 +67,18 @@ struct WsaLifetime {
     return r == PacketReliability::ReliableOrdered || r == PacketReliability::ReliableUnordered;
 }
 
+/// Reliable channels: packets sent and not yet acknowledged, at most; more wait their turn.
+constexpr std::size_t SEND_WINDOW = 256;
+/// Reliable channels: how far past the next expected packet one is kept.
+constexpr std::uint16_t RECEIVE_WINDOW = 1024;
+/// A reliable packet unacknowledged this long (seconds) ends the connection.
+constexpr double GIVE_UP_AFTER = 10.0;
+
+/// `a` comes after `b`, in sequence space (wrapping).
+[[nodiscard]] bool sequence_after(std::uint16_t a, std::uint16_t b) noexcept {
+    return a != b && static_cast<std::uint16_t>(a - b) < 0x8000;
+}
+
 } // namespace
 
 // Address implementation moved to src/transport/address.cpp
@@ -91,26 +104,40 @@ struct UdpTransport::Impl {
 
         struct Channel {
             uint16_t local_seq = 0;
+            /// Reliable: the last sequence received with none missing before it
+            /// (what `ack` says). Sequenced: the newest one seen.
             uint16_t remote_seq = 0xFFFF;
+            /// Reliable: bit i set when remote_seq + 2 + i has arrived too.
             uint32_t ack_bits = 0;
+            /// Something arrived that the peer hasn't been told about yet.
+            bool ack_pending = false;
 
+            /// A reliable packet: a whole message, or one fragment of one.
             struct Pending {
                 uint16_t sequence;
+                double first_send_time;
                 double send_time;
                 uint8_t retries;
                 std::vector<uint8_t> data;
-                bool fragmented;
+                uint8_t frag_index; ///< 1-based; 0 when not a fragment.
+                uint8_t frag_count;
                 uint8_t priority = 0;
             };
-            std::vector<Pending> pending;
+            std::vector<Pending> pending; ///< Sent, waiting for their ack.
+            std::vector<Pending> queued;  ///< Waiting for room in SEND_WINDOW.
 
+            /// Reliable: packets that arrived ahead of a gap. Ordered channels
+            /// keep their payload until the gap fills; unordered ones already
+            /// delivered theirs and keep only the mark.
             struct BufferedPacket {
-                uint16_t sequence;
                 uint8_t frag_index;
                 uint8_t frag_count;
                 std::vector<uint8_t> data;
             };
-            std::vector<BufferedPacket> receive_buffer;
+            std::map<uint16_t, BufferedPacket> receive_buffer;
+            /// Ordered: the fragments of the message being put back together.
+            std::vector<uint8_t> partial;
+            uint8_t partial_next = 1;
 
             // Phase 3: bandwidth limiting
             uint32_t bandwidth_limit = 0; // bytes/sec, 0 = unlimited
@@ -132,11 +159,14 @@ struct UdpTransport::Impl {
     std::vector<ReceivedPacket> receive_queue_;
     std::size_t receive_read_idx_ = 0;
 
+    /// A fragmented message arriving on an unordered or unreliable channel.
     struct FragmentAssembly {
         Address address;
-        uint16_t base_sequence = 0;
+        uint8_t channel = 0;
+        uint16_t base_sequence = 0; ///< The first fragment's sequence.
         uint8_t frag_count = 0;
-        uint8_t received_mask = 0;
+        uint8_t received = 0;
+        bool reliable = false;
         double start_time = 0.0;
         std::vector<std::vector<uint8_t>> fragments;
     };
@@ -164,14 +194,23 @@ struct UdpTransport::Impl {
     bool check_and_consume_bandwidth(Connection& conn, uint8_t ch, std::size_t packet_size);
     void process_packet(const Address& from, const PacketHeader& hdr, const uint8_t* payload, std::size_t len);
     void process_acks(Connection& conn, uint8_t ch, uint16_t ack, uint32_t ack_bits);
-    void process_payload(Connection& conn, const PacketHeader& hdr, const uint8_t* payload, std::size_t len);
+    void process_payload(Connection& conn, uint8_t ch, uint16_t sequence, uint8_t frag_index, uint8_t frag_count,
+                         const uint8_t* payload, std::size_t len);
+    void deliver_ordered(Connection& conn, uint8_t ch, uint8_t frag_index, uint8_t frag_count, const uint8_t* payload,
+                         std::size_t len);
+    void receive_reliable(Connection& conn, const PacketHeader& hdr, const uint8_t* payload, std::size_t len);
+    void update_ack_bits(Connection::Channel& channel);
+    bool transmit(Connection& conn, uint8_t ch, const Connection::Channel::Pending& pending);
+    void flush_queued(Connection& conn, double current_time);
+    void send_acks(Connection& conn);
     void resend_pending(Connection& conn, double current_time);
     void send_handshake(const Address& to);
     void send_disconnect(const Address& to);
     void send_keepalive(Connection& conn);
 
-    FragmentAssembly& find_or_create_fragment_assembly(const Address& addr, uint16_t sequence, uint8_t frag_count);
-    void remove_fragment_assembly(const Address& addr, uint16_t sequence);
+    FragmentAssembly& find_or_create_fragment_assembly(const Address& addr, uint8_t ch, uint16_t base_sequence,
+                                                       uint8_t frag_count, bool reliable);
+    void remove_fragment_assembly(const Address& addr, uint8_t ch, uint16_t base_sequence);
     void cleanup_fragments(double current_time);
     void cleanup_connections(double current_time);
     void push_receive(const Address& sender, std::vector<uint8_t> data);
@@ -307,70 +346,106 @@ bool UdpTransport::Impl::send_to_connection(Connection& conn, const uint8_t* dat
     uint8_t ch = static_cast<uint8_t>(reliability);
     auto& channel = conn.channels[ch];
 
-    if (length <= MAX_PAYLOAD_SIZE) {
-        std::size_t total_size = PacketHeader::SIZE + length;
-
-        PacketHeader hdr;
-        hdr.packet_type = static_cast<uint8_t>(PacketType::User);
-        hdr.set_reliability(reliability);
-        hdr.set_channel(ch);
-        hdr.ack = channel.remote_seq;
-        hdr.ack_bits = channel.ack_bits;
-        hdr.payload_len = static_cast<uint16_t>(length);
-
-        if (is_reliable(reliability)) {
-            hdr.sequence = channel.local_seq++;
-            channel.pending.push_back(
-                {hdr.sequence, now(), 0, std::vector<uint8_t>(data, data + length), false, priority});
-        } else {
-            hdr.sequence = channel.local_seq++;
-            if (!check_and_consume_bandwidth(conn, ch, total_size)) {
-                return false; // Drop unreliable packet that exceeds bandwidth limit
-            }
-        }
-
-        conn.last_send_time = now();
-        return send_raw(conn.address, hdr, data, length);
-    }
-
-    // Fragmentation
-    std::size_t fragment_size = MAX_PAYLOAD_SIZE;
-    std::size_t num_fragments = (length + fragment_size - 1) / fragment_size;
+    // Larger messages go as fragments, each a packet with its own sequence.
+    const std::size_t fragment_size = MAX_PAYLOAD_SIZE;
+    const std::size_t num_fragments = length <= fragment_size ? 1 : (length + fragment_size - 1) / fragment_size;
     if (num_fragments > 255)
         return false;
+    const bool fragmented = num_fragments > 1;
 
-    uint16_t base_sequence = channel.local_seq++;
     if (is_reliable(reliability)) {
-        channel.pending.push_back({base_sequence, now(), 0, std::vector<uint8_t>(data, data + length), true, priority});
+        const double t = now();
+        for (std::size_t i = 0; i < num_fragments; ++i) {
+            const std::size_t offset = i * fragment_size;
+            const std::size_t frag_len = std::min(fragment_size, length - offset);
+            Connection::Channel::Pending p{channel.local_seq++,
+                                           t,
+                                           t,
+                                           0,
+                                           std::vector<uint8_t>(data + offset, data + offset + frag_len),
+                                           static_cast<uint8_t>(fragmented ? i + 1 : 0),
+                                           static_cast<uint8_t>(fragmented ? num_fragments : 0),
+                                           priority};
+            channel.queued.push_back(std::move(p));
+        }
+        flush_queued(conn, t);
+        return true;
     }
 
+    // Unreliable: all or nothing within the bandwidth limit.
     for (std::size_t i = 0; i < num_fragments; ++i) {
-        std::size_t total_size = PacketHeader::SIZE + fragment_size;
-        if (!is_reliable(reliability)) {
-            if (!check_and_consume_bandwidth(conn, ch, total_size)) {
-                return false; // Drop unreliable fragmented packet that exceeds bandwidth limit
-            }
-        }
-
+        if (!check_and_consume_bandwidth(conn, ch,
+                                         PacketHeader::SIZE + std::min(fragment_size, length - i * fragment_size)))
+            return false;
+    }
+    for (std::size_t i = 0; i < num_fragments; ++i) {
         PacketHeader hdr;
-        hdr.packet_type = static_cast<uint8_t>(PacketType::Fragment);
+        hdr.packet_type = static_cast<uint8_t>(fragmented ? PacketType::Fragment : PacketType::User);
         hdr.set_reliability(reliability);
         hdr.set_channel(ch);
-        hdr.sequence = base_sequence;
+        hdr.sequence = channel.local_seq++;
         hdr.ack = channel.remote_seq;
         hdr.ack_bits = channel.ack_bits;
-        hdr.frag_index = static_cast<uint8_t>(i + 1);
-        hdr.frag_count = static_cast<uint8_t>(num_fragments);
-
-        std::size_t offset = i * fragment_size;
-        std::size_t frag_len = std::min(fragment_size, length - offset);
+        hdr.frag_index = static_cast<uint8_t>(fragmented ? i + 1 : 0);
+        hdr.frag_count = static_cast<uint8_t>(fragmented ? num_fragments : 0);
+        const std::size_t offset = i * fragment_size;
+        const std::size_t frag_len = std::min(fragment_size, length - offset);
         hdr.payload_len = static_cast<uint16_t>(frag_len);
-
         conn.last_send_time = now();
         if (!send_raw(conn.address, hdr, data + offset, frag_len))
             return false;
     }
     return true;
+}
+
+bool UdpTransport::Impl::transmit(Connection& conn, uint8_t ch, const Connection::Channel::Pending& pending) {
+    auto& channel = conn.channels[ch];
+    PacketHeader hdr;
+    hdr.packet_type = static_cast<uint8_t>(pending.frag_count > 1 ? PacketType::Fragment : PacketType::User);
+    hdr.set_reliability(static_cast<PacketReliability>(ch));
+    hdr.set_channel(ch);
+    hdr.sequence = pending.sequence;
+    hdr.ack = channel.remote_seq;
+    hdr.ack_bits = channel.ack_bits;
+    hdr.frag_index = pending.frag_index;
+    hdr.frag_count = pending.frag_count;
+    hdr.payload_len = static_cast<uint16_t>(pending.data.size());
+    channel.ack_pending = false; // this packet carries the ack
+    conn.last_send_time = now();
+    return send_raw(conn.address, hdr, pending.data.data(), pending.data.size());
+}
+
+void UdpTransport::Impl::flush_queued(Connection& conn, double current_time) {
+    for (std::size_t ch = 0; ch < conn.channels.size(); ++ch) {
+        auto& channel = conn.channels[ch];
+        std::size_t sent = 0;
+        while (sent < channel.queued.size() && channel.pending.size() < SEND_WINDOW) {
+            auto& p = channel.queued[sent++];
+            p.first_send_time = current_time;
+            p.send_time = current_time;
+            transmit(conn, static_cast<uint8_t>(ch), p);
+            channel.pending.push_back(std::move(p));
+        }
+        channel.queued.erase(channel.queued.begin(), channel.queued.begin() + static_cast<std::ptrdiff_t>(sent));
+    }
+}
+
+void UdpTransport::Impl::send_acks(Connection& conn) {
+    for (std::size_t ch = 0; ch < conn.channels.size(); ++ch) {
+        auto& channel = conn.channels[ch];
+        if (!channel.ack_pending)
+            continue;
+        channel.ack_pending = false;
+        PacketHeader hdr;
+        hdr.packet_type = static_cast<uint8_t>(PacketType::Ack);
+        hdr.set_reliability(static_cast<PacketReliability>(ch));
+        hdr.set_channel(static_cast<uint8_t>(ch));
+        hdr.sequence = 0;
+        hdr.ack = channel.remote_seq;
+        hdr.ack_bits = channel.ack_bits;
+        hdr.payload_len = 0;
+        send_raw(conn.address, hdr, nullptr, 0);
+    }
 }
 
 void UdpTransport::Impl::send_handshake(const Address& to) {
@@ -412,23 +487,22 @@ void UdpTransport::Impl::process_acks(Connection& conn, uint8_t ch, uint16_t ack
     if (!is_reliable(static_cast<PacketReliability>(ch)))
         return;
 
+    // `ack`: everything up to it arrived; bit i: ack + 2 + i arrived too.
+    const double t = now();
     for (auto it = channel.pending.begin(); it != channel.pending.end();) {
-        uint16_t seq = it->sequence;
-        bool is_acked = false;
-
-        if (seq == ack) {
-            is_acked = true;
-        } else {
-            int32_t diff = static_cast<int32_t>(ack - seq);
-            if (diff > 0 && diff <= 32) {
-                is_acked = (ack_bits & (1u << (diff - 1))) != 0;
-            }
+        const uint16_t seq = it->sequence;
+        bool is_acked = !sequence_after(seq, ack);
+        if (!is_acked) {
+            const auto ahead = static_cast<uint16_t>(seq - ack);
+            if (ahead >= 2 && ahead <= 33)
+                is_acked = (ack_bits & (1u << (ahead - 2))) != 0;
         }
-
         if (is_acked) {
-            float rtt_sample = static_cast<float>(now() - it->send_time);
-            conn.smoothed_rtt = conn.smoothed_rtt * 0.875f + rtt_sample * 0.125f;
-            conn.rtt_variance = conn.rtt_variance * 0.875f + std::abs(rtt_sample - conn.smoothed_rtt) * 0.125f;
+            if (it->retries == 0) { // a retransmission's ack says nothing about the round trip
+                float rtt_sample = static_cast<float>(t - it->send_time);
+                conn.smoothed_rtt = conn.smoothed_rtt * 0.875f + rtt_sample * 0.125f;
+                conn.rtt_variance = conn.rtt_variance * 0.875f + std::abs(rtt_sample - conn.smoothed_rtt) * 0.125f;
+            }
             packets_acked_++;
             it = channel.pending.erase(it);
         } else {
@@ -438,65 +512,23 @@ void UdpTransport::Impl::process_acks(Connection& conn, uint8_t ch, uint16_t ack
 }
 
 void UdpTransport::Impl::resend_pending(Connection& conn, double current_time) {
+    float timeout = conn.smoothed_rtt + 4.0f * conn.rtt_variance;
+    timeout = std::clamp(timeout, 0.05f, 1.0f);
     for (std::size_t ch = 0; ch < conn.channels.size(); ++ch) {
         auto& channel = conn.channels[ch];
         for (auto& pending : channel.pending) {
-            float timeout = conn.smoothed_rtt + 4.0f * conn.rtt_variance;
-            if (timeout < 0.05f)
-                timeout = 0.05f;
-            if (timeout > 1.0f)
-                timeout = 1.0f;
-
-            if (current_time - pending.send_time > timeout) {
-                pending.send_time = current_time;
-                pending.retries++;
-                if (pending.retries > 10) {
-                    conn.state = Connection::State::Disconnecting;
-                    return;
-                }
-
-                auto reliability = static_cast<PacketReliability>(ch);
-                if (pending.fragmented) {
-                    std::size_t fragment_size = MAX_PAYLOAD_SIZE;
-                    std::size_t num_fragments = (pending.data.size() + fragment_size - 1) / fragment_size;
-                    for (std::size_t i = 0; i < num_fragments; ++i) {
-                        std::size_t total_size = PacketHeader::SIZE + fragment_size;
-                        if (!check_and_consume_bandwidth(conn, static_cast<uint8_t>(ch), total_size)) {
-                            continue; // Skip this fragment if bandwidth exceeded, will retry next tick
-                        }
-
-                        PacketHeader hdr;
-                        hdr.packet_type = static_cast<uint8_t>(PacketType::Fragment);
-                        hdr.set_reliability(reliability);
-                        hdr.set_channel(static_cast<uint8_t>(ch));
-                        hdr.sequence = pending.sequence;
-                        hdr.ack = channel.remote_seq;
-                        hdr.ack_bits = channel.ack_bits;
-                        hdr.frag_index = static_cast<uint8_t>(i + 1);
-                        hdr.frag_count = static_cast<uint8_t>(num_fragments);
-
-                        std::size_t offset = i * fragment_size;
-                        std::size_t frag_len = std::min(fragment_size, pending.data.size() - offset);
-                        hdr.payload_len = static_cast<uint16_t>(frag_len);
-                        send_raw(conn.address, hdr, pending.data.data() + offset, frag_len);
-                    }
-                } else {
-                    std::size_t total_size = PacketHeader::SIZE + pending.data.size();
-                    if (!check_and_consume_bandwidth(conn, static_cast<uint8_t>(ch), total_size)) {
-                        continue; // Skip this resend if bandwidth exceeded, will retry next tick
-                    }
-
-                    PacketHeader hdr;
-                    hdr.packet_type = static_cast<uint8_t>(PacketType::User);
-                    hdr.set_reliability(reliability);
-                    hdr.set_channel(static_cast<uint8_t>(ch));
-                    hdr.sequence = pending.sequence;
-                    hdr.ack = channel.remote_seq;
-                    hdr.ack_bits = channel.ack_bits;
-                    hdr.payload_len = static_cast<uint16_t>(pending.data.size());
-                    send_raw(conn.address, hdr, pending.data.data(), pending.data.size());
-                }
+            if (current_time - pending.first_send_time > GIVE_UP_AFTER) {
+                conn.state = Connection::State::Disconnecting;
+                return;
             }
+            if (current_time - pending.send_time <= timeout)
+                continue;
+            if (!check_and_consume_bandwidth(conn, static_cast<uint8_t>(ch), PacketHeader::SIZE + pending.data.size()))
+                continue; // over the bandwidth limit: next poll
+            pending.send_time = current_time;
+            if (pending.retries < 255)
+                pending.retries++;
+            transmit(conn, static_cast<uint8_t>(ch), pending);
         }
     }
 }
@@ -504,34 +536,40 @@ void UdpTransport::Impl::resend_pending(Connection& conn, double current_time) {
 // ── Fragment helpers ────────────────────────────────────────────────────────
 
 UdpTransport::Impl::FragmentAssembly&
-UdpTransport::Impl::find_or_create_fragment_assembly(const Address& addr, uint16_t sequence, uint8_t frag_count) {
+UdpTransport::Impl::find_or_create_fragment_assembly(const Address& addr, uint8_t ch, uint16_t base_sequence,
+                                                     uint8_t frag_count, bool reliable) {
     for (auto& fa : fragment_assemblies_) {
-        if (fa.address == addr && fa.base_sequence == sequence)
+        if (fa.address == addr && fa.channel == ch && fa.base_sequence == base_sequence && fa.frag_count == frag_count)
             return fa;
     }
     FragmentAssembly fa;
     fa.address = addr;
-    fa.base_sequence = sequence;
+    fa.channel = ch;
+    fa.base_sequence = base_sequence;
     fa.frag_count = frag_count;
-    fa.received_mask = 0;
+    fa.reliable = reliable;
     fa.start_time = now();
     fa.fragments.resize(frag_count);
     fragment_assemblies_.push_back(std::move(fa));
     return fragment_assemblies_.back();
 }
 
-void UdpTransport::Impl::remove_fragment_assembly(const Address& addr, uint16_t sequence) {
+void UdpTransport::Impl::remove_fragment_assembly(const Address& addr, uint8_t ch, uint16_t base_sequence) {
     fragment_assemblies_.erase(std::remove_if(fragment_assemblies_.begin(), fragment_assemblies_.end(),
                                               [&](const FragmentAssembly& fa) {
-                                                  return fa.address == addr && fa.base_sequence == sequence;
+                                                  return fa.address == addr && fa.channel == ch &&
+                                                         fa.base_sequence == base_sequence;
                                               }),
                                fragment_assemblies_.end());
 }
 
 void UdpTransport::Impl::cleanup_fragments(double current_time) {
+    // Unreliable messages that lost a fragment never complete; reliable ones
+    // do unless the connection dies.
     fragment_assemblies_.erase(std::remove_if(fragment_assemblies_.begin(), fragment_assemblies_.end(),
                                               [&](const FragmentAssembly& fa) {
-                                                  return current_time - fa.start_time > 2.0;
+                                                  return current_time - fa.start_time >
+                                                         (fa.reliable ? GIVE_UP_AFTER * 2.0 : 2.0);
                                               }),
                                fragment_assemblies_.end());
 }
@@ -542,29 +580,105 @@ void UdpTransport::Impl::push_receive(const Address& sender, std::vector<uint8_t
     receive_queue_.push_back({sender, std::move(data)});
 }
 
-void UdpTransport::Impl::process_payload(Connection& conn, const PacketHeader& hdr, const uint8_t* payload,
-                                         std::size_t len) {
-    if (hdr.frag_count > 1) {
-        auto& fa = find_or_create_fragment_assembly(conn.address, hdr.sequence, hdr.frag_count);
-        if (fa.fragments[hdr.frag_index - 1].empty()) {
-            fa.fragments[hdr.frag_index - 1].assign(payload, payload + len);
-            fa.received_mask |= (1u << (hdr.frag_index - 1));
+void UdpTransport::Impl::process_payload(Connection& conn, uint8_t ch, uint16_t sequence, uint8_t frag_index,
+                                         uint8_t frag_count, const uint8_t* payload, std::size_t len) {
+    if (frag_count <= 1) {
+        push_receive(conn.address, std::vector<uint8_t>(payload, payload + len));
+        return;
+    }
+    if (frag_index < 1 || frag_index > frag_count)
+        return;
+    const auto base = static_cast<uint16_t>(sequence - (frag_index - 1));
+    auto& fa = find_or_create_fragment_assembly(conn.address, ch, base, frag_count,
+                                                is_reliable(static_cast<PacketReliability>(ch)));
+    auto& slot = fa.fragments[frag_index - 1u];
+    if (!slot.empty())
+        return; // a repeat
+    slot.assign(payload, payload + len);
+    // A zero-length fragment can't happen: only the last may be short, and it's never empty.
+    if (++fa.received < fa.frag_count)
+        return;
+    std::size_t total = 0;
+    for (auto& f : fa.fragments)
+        total += f.size();
+    std::vector<uint8_t> assembled;
+    assembled.reserve(total);
+    for (auto& f : fa.fragments)
+        assembled.insert(assembled.end(), f.begin(), f.end());
+    push_receive(conn.address, std::move(assembled));
+    remove_fragment_assembly(conn.address, ch, base);
+}
 
-            if (fa.received_mask == ((1u << hdr.frag_count) - 1u)) {
-                std::size_t total = 0;
-                for (auto& f : fa.fragments)
-                    total += f.size();
-                std::vector<uint8_t> assembled;
-                assembled.reserve(total);
-                for (auto& f : fa.fragments)
-                    assembled.insert(assembled.end(), f.begin(), f.end());
-                push_receive(conn.address, std::move(assembled));
-                remove_fragment_assembly(conn.address, hdr.sequence);
-            }
+void UdpTransport::Impl::deliver_ordered(Connection& conn, uint8_t ch, uint8_t frag_index, uint8_t frag_count,
+                                         const uint8_t* payload, std::size_t len) {
+    auto& channel = conn.channels[ch];
+    if (frag_count <= 1) {
+        push_receive(conn.address, std::vector<uint8_t>(payload, payload + len));
+        return;
+    }
+    // In order, a message's fragments arrive one after another.
+    if (frag_index == 1) {
+        channel.partial.clear();
+        channel.partial_next = 1;
+    }
+    if (frag_index != channel.partial_next)
+        return; // can't happen in order; be safe
+    channel.partial.insert(channel.partial.end(), payload, payload + len);
+    channel.partial_next++;
+    if (frag_index == frag_count) {
+        push_receive(conn.address, std::move(channel.partial));
+        channel.partial = {};
+        channel.partial_next = 1;
+    }
+}
+
+void UdpTransport::Impl::update_ack_bits(Connection::Channel& channel) {
+    channel.ack_bits = 0;
+    for (uint32_t i = 0; i < 32; ++i) {
+        if (channel.receive_buffer.count(static_cast<uint16_t>(channel.remote_seq + 2 + i)) != 0)
+            channel.ack_bits |= 1u << i;
+    }
+}
+
+void UdpTransport::Impl::receive_reliable(Connection& conn, const PacketHeader& hdr, const uint8_t* payload,
+                                          std::size_t len) {
+    const uint8_t ch = hdr.channel();
+    auto& channel = conn.channels[ch];
+    const bool ordered = hdr.reliability() == PacketReliability::ReliableOrdered;
+    const uint16_t seq = hdr.sequence;
+    // Repeats too: the peer resent because our ack didn't reach it.
+    channel.ack_pending = true;
+
+    const auto ahead = static_cast<uint16_t>(seq - channel.remote_seq);
+    if (ahead == 0 || ahead > RECEIVE_WINDOW)
+        return; // already had it, or too far ahead (it will come again)
+    if (ahead == 1) {
+        channel.remote_seq = seq;
+        if (ordered)
+            deliver_ordered(conn, ch, hdr.frag_index, hdr.frag_count, payload, len);
+        else
+            process_payload(conn, ch, seq, hdr.frag_index, hdr.frag_count, payload, len);
+        // The gap it filled: what waited behind it.
+        for (auto next = channel.receive_buffer.find(static_cast<uint16_t>(channel.remote_seq + 1));
+             next != channel.receive_buffer.end();
+             next = channel.receive_buffer.find(static_cast<uint16_t>(channel.remote_seq + 1))) {
+            channel.remote_seq = next->first;
+            auto packet = std::move(next->second);
+            channel.receive_buffer.erase(next);
+            if (ordered)
+                deliver_ordered(conn, ch, packet.frag_index, packet.frag_count, packet.data.data(), packet.data.size());
         }
     } else {
-        push_receive(conn.address, std::vector<uint8_t>(payload, payload + len));
+        if (channel.receive_buffer.count(seq) != 0)
+            return;
+        Connection::Channel::BufferedPacket packet{hdr.frag_index, hdr.frag_count, {}};
+        if (ordered)
+            packet.data.assign(payload, payload + len);
+        else
+            process_payload(conn, ch, seq, hdr.frag_index, hdr.frag_count, payload, len);
+        channel.receive_buffer.emplace(seq, std::move(packet));
     }
+    update_ack_bits(channel);
 }
 
 void UdpTransport::Impl::process_packet(const Address& from, const PacketHeader& hdr, const uint8_t* payload,
@@ -599,42 +713,22 @@ void UdpTransport::Impl::process_packet(const Address& from, const PacketHeader&
     }
 
     auto reliability = hdr.reliability();
-    uint16_t seq = hdr.sequence;
-
-    if (reliability == PacketReliability::ReliableOrdered) {
-        uint16_t expected = channel.remote_seq + 1;
-        if (seq == expected) {
-            channel.remote_seq = seq;
-            channel.ack_bits = (channel.ack_bits << 1) | 1;
-            process_payload(conn, hdr, payload, len);
-        } else if (seq > expected) {
-            // Buffer out-of-order packets (non-fragmented only for Phase 1)
-            if (hdr.frag_count <= 1) {
-                bool exists = false;
-                for (auto& p : channel.receive_buffer) {
-                    if (p.sequence == seq) {
-                        exists = true;
-                        break;
-                    }
-                }
-                if (!exists) {
-                    channel.receive_buffer.push_back({seq, 0, 1, std::vector<uint8_t>(payload, payload + len)});
-                }
-            }
-        } else {
-            return; // old packet
-        }
-    } else if (reliability == PacketReliability::ReliableUnordered) {
-        channel.remote_seq = seq;
-        channel.ack_bits = (channel.ack_bits << 1) | 1;
-        process_payload(conn, hdr, payload, len);
+    if (is_reliable(reliability)) {
+        receive_reliable(conn, hdr, payload, len);
     } else if (reliability == PacketReliability::UnreliableSequenced) {
-        if (seq <= channel.remote_seq)
+        // Stale packets are dropped; a fragmented message's later fragments
+        // follow its first, so they're never stale to it.
+        const uint16_t seq = hdr.sequence;
+        const uint16_t first = static_cast<uint16_t>(seq - (hdr.frag_index > 0 ? hdr.frag_index - 1 : 0));
+        if (channel.remote_seq != 0xFFFF && !sequence_after(first, channel.remote_seq) && first != channel.remote_seq)
             return;
-        channel.remote_seq = seq;
-        process_payload(conn, hdr, payload, len);
+        if (hdr.frag_index <= 1 && channel.remote_seq != 0xFFFF && !sequence_after(seq, channel.remote_seq))
+            return;
+        if (hdr.frag_index <= 1)
+            channel.remote_seq = seq;
+        process_payload(conn, ch, seq, hdr.frag_index, hdr.frag_count, payload, len);
     } else {
-        process_payload(conn, hdr, payload, len);
+        process_payload(conn, ch, hdr.sequence, hdr.frag_index, hdr.frag_count, payload, len);
     }
 }
 
@@ -790,7 +884,9 @@ void UdpTransport::poll() {
 
     for (auto& conn : impl_->connections_) {
         if (conn.state == Impl::Connection::State::Connected) {
+            impl_->flush_queued(conn, t);
             impl_->resend_pending(conn, t);
+            impl_->send_acks(conn);
             if (t - conn.last_send_time > 0.1) {
                 impl_->send_keepalive(conn);
                 conn.last_send_time = t;

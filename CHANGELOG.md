@@ -5,6 +5,22 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.1] - 2026-12-09
+
+### Fixed
+- **`UdpTransport`: reliable messages larger than one packet never arrived.** A message over `MAX_PAYLOAD_SIZE` (1184 bytes) went as fragments that all shared one sequence number, so on a reliable channel the receiver kept the first fragment and dropped the rest as old. The message never completed, and later messages overtook it. Now every fragment is a packet with its own sequence; ordered channels put a message's fragments back together in order, and unordered and unreliable ones by the first fragment's sequence.
+- **Reliable packets that arrived ahead of a gap were buffered but never delivered.** They now wait (up to 1024 packets ahead) and go out, in order, when the gap fills. Unordered channels deliver at once and drop repeats.
+- **Fragment tracking used an 8-bit mask**, so messages of more than 8 fragments (or 32 by the type's intent) were undefined. Any number up to the 255-fragment limit works: about 300 KB.
+- **Acks for the reliable channels only rode on data going the other way**, as the keepalive carried channel 0's. A channel with something to acknowledge now sends an ack packet each `poll()`. Acks are cumulative (everything up to `ack` arrived) with a bit for each of the 32 packets after.
+- **A connection dropped after 10 retries of one packet**, half a second on a fast link with a little loss. It now drops after a packet goes unacknowledged for 10 seconds. Retransmissions no longer feed the round-trip estimate.
+- A reliable channel keeps at most 256 packets unacknowledged; more wait their turn, instead of all going out at once.
+
+### Changed
+- **The packet header's protocol id is now `0xCA18`** (was `0xCA17`): the sequencing above changed what's on the wire, so 0.6.0 and older peers ignore 0.6.1's packets instead of misreading them. Upgrade both ends together.
+
+### Added
+- Tests: large and small messages, interleaved, on reliable ordered and unordered channels, directly and through a relay that drops, delays and repeats packets.
+
 ## [0.6.0] - 2026-12-09
 
 ### Added
