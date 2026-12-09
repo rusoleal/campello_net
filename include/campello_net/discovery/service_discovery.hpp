@@ -19,8 +19,9 @@ namespace systems::leal::campello_net::discovery {
 ///
 /// Backends: the system's dns_sd on macOS and iOS; campello_net's own mDNS
 /// engine on Windows, Android and Linux (mdns_service.hpp). Not built for
-/// Emscripten. On Android, phones on Wi-Fi may drop incoming multicast until
-/// a multicast lock is held (not taken by campello_net yet).
+/// Emscripten. On Android, phones on Wi-Fi drop incoming multicast unless a
+/// multicast lock is held: give campello_net the Java VM
+/// (android/java_vm.hpp) and it holds one while discovery runs.
 ///
 /// iOS apps need `NSLocalNetworkUsageDescription` and, in `NSBonjourServices`,
 /// every type they advertise or browse; macOS 15 asks for local network

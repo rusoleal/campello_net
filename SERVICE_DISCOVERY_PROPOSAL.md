@@ -1,6 +1,6 @@
 # Service discovery (DNS-SD over mDNS): proposal
 
-**Status: agreed. Built: the API and the Apple backend (0.4.0); our own mDNS engine for Windows, Android and Linux (0.5.0). Next: Android's multicast lock.** Asked for by campello_fui's network viewers (its `docs/VIEWERS.md`, D-050): viewers advertise themselves and wait; the app browses for them, and for Chromecasts, and connects.
+**Status: agreed. Built: the API and the Apple backend (0.4.0); our own mDNS engine for Windows, Android and Linux (0.5.0); Android's multicast lock (0.7.0).** Asked for by campello_fui's network viewers (its `docs/VIEWERS.md`, D-050): viewers advertise themselves and wait; the app browses for them, and for Chromecasts, and connects.
 
 ## Why not `LanDiscovery`
 
@@ -102,7 +102,7 @@ Both are `poll()`ed every frame or every 100 ms, like `LanDiscovery`. An app may
 
 - **Windows**' system route is `windns.h` (`DnsServiceRegister`, `DnsServiceBrowse`; Windows 10 1809+). Dropped after the first design (agreed 2026-12-09): it doesn't rename on a name conflict, needs the host name and addresses passed in, can only change a TXT record by registering again, and calls back on its own threads with cancellations whose lifetimes are easy to get wrong. Our engine shares port 5353 with Windows' own mDNS responder (`SO_REUSEADDR`), as browsers do.
 
-- **Android**'s system route is `NsdManager`, a Java API: callbacks on its own threads, one resolve at a time before Android 14, TXT records missing from browse results on older versions. Our engine behaves the same on every version, and is tested on the CI's Linux runner. It needs a Wi-Fi multicast lock (`WifiManager.MulticastLock`, Java) or many phones drop incoming multicast: campello_net will take the `JavaVM` once (`campello_net::android::set_java_vm()`, as campello_widgets' `setAndroidJavaVM()`) and hold the lock while an advertiser or browser runs: next, tested on a phone with campello_fui's Android viewer. Without the VM it still works on Ethernet (Android TV boxes) and on phones that don't filter. The app needs the `CHANGE_WIFI_MULTICAST_STATE` permission.
+- **Android**'s system route is `NsdManager`, a Java API: callbacks on its own threads, one resolve at a time before Android 14, TXT records missing from browse results on older versions. Our engine behaves the same on every version, and is tested on the CI's Linux runner. It needs a Wi-Fi multicast lock (`WifiManager.MulticastLock`, Java) or many phones drop incoming multicast: campello_net takes the `JavaVM` once (`campello_net::android::set_java_vm(vm, context)`, as campello_widgets' `setAndroidJavaVM()`) and holds the lock while an advertiser or browser runs (0.7.0). The `context` was added while building it: the lock comes from `WifiManager`, which needs a `Context`, and a VM alone only reaches one through the hidden `ActivityThread.currentApplication()`, kept as the fallback. Without the VM it still works on Ethernet (Android TV boxes) and on phones that don't filter. The app needs the `CHANGE_WIFI_MULTICAST_STATE` permission.
 - **Linux**'s system route is Avahi over D-Bus: an LGPL library and a daemon that isn't always there (containers, minimal images). Our engine shares port 5353 with Avahi when it runs (`SO_REUSEPORT`), as other mDNS libraries do.
 
 ### What the engine does
@@ -129,4 +129,4 @@ campello_net 0.4.0 (new API, nothing removed); 0.5.0 for the engine.
 1. The API and the Apple backend, with the in-process test on macOS and iOS builds. Done (0.4.0).
 2. ~~Windows through `windns`~~: replaced by 3.
 3. The mDNS engine, on Windows, Android and Linux. Done (0.5.0).
-4. Android's multicast lock, with campello_fui's Android viewer.
+4. Android's multicast lock, with campello_fui's Android viewer. Done (0.7.0).

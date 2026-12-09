@@ -2,6 +2,7 @@
 
 #include "campello_net/discovery/mdns_engine.hpp"
 #include "campello_net/discovery/mdns_socket.hpp"
+#include "multicast_lock.hpp"
 
 #include <map>
 #include <random>
@@ -17,17 +18,36 @@ std::uint32_t seed() {
     return random();
 }
 
+/// This host's mDNS name: the system's, unless it has none worth having
+/// (Android's is "localhost", the same on every device): then
+/// "campello-" and 6 random hex digits. A clash is renamed either way.
+std::string own_host_label(std::uint32_t random) {
+    std::string label = host_label(system_host_name());
+    if (label.empty() || label == "localhost") {
+        static const char* digits = "0123456789abcdef";
+        label = "campello-";
+        for (int i = 0; i < 6; ++i) {
+            label += digits[(random >> (4 * i)) & 0xF];
+        }
+    }
+    return label;
+}
+
 /// The engine and its sockets, pumped by poll().
 struct Link {
     Sockets sockets;
     std::unique_ptr<Engine> engine;
+    /// Android: phones on Wi-Fi drop incoming multicast without it.
+    std::unique_ptr<MulticastHold> hold;
     Clock::time_point next_scan{};
 
     bool open(std::string& error) {
+        hold = std::make_unique<MulticastHold>();
         if (!sockets.open(error)) {
+            hold.reset();
             return false;
         }
-        engine = std::make_unique<Engine>(host_label(system_host_name()), seed());
+        engine = std::make_unique<Engine>(own_host_label(seed()), seed());
         scan(Clock::now());
         return true;
     }
@@ -60,6 +80,7 @@ struct Link {
     void close() {
         sockets.close();
         engine.reset();
+        hold.reset();
     }
 };
 
