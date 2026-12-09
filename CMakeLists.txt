@@ -46,6 +46,7 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
         src/discovery/lan_discovery.cpp
         src/discovery/service_discovery_common.cpp
         src/discovery/mdns_message.cpp
+        src/discovery/mdns_engine.cpp
     )
     if(APPLE)
         list(APPEND CAMPELLO_NET_SOURCES src/discovery/service_discovery_apple.cpp)
