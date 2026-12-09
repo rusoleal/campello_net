@@ -93,6 +93,15 @@ EncryptedTransport::EncryptedTransport(std::unique_ptr<ITransport> inner, std::s
                                   impl_->server_to_client_key.data());
 }
 
+EncryptedTransport::EncryptedTransport(std::unique_ptr<ITransport> inner,
+                                       std::span<const std::uint8_t, 32> client_to_server,
+                                       std::span<const std::uint8_t, 32> server_to_client)
+    : impl_(std::make_unique<Impl>()) {
+    impl_->inner = std::move(inner);
+    std::memcpy(impl_->client_to_server_key.data(), client_to_server.data(), KEY_SIZE);
+    std::memcpy(impl_->server_to_client_key.data(), server_to_client.data(), KEY_SIZE);
+}
+
 EncryptedTransport::~EncryptedTransport() = default;
 
 EncryptedTransport::EncryptedTransport(EncryptedTransport&&) noexcept = default;

@@ -2,9 +2,9 @@ cmake_minimum_required(VERSION 3.25)
 
 project(
     campello_net
-    VERSION 0.5.0
+    VERSION 0.6.0
     DESCRIPTION "Multiplayer networking library for the Campello game engine"
-    LANGUAGES CXX
+    LANGUAGES C CXX
 )
 
 set(CMAKE_CXX_STANDARD 20)
@@ -25,6 +25,13 @@ set(CAMPELLO_NET_SOURCES
     src/transport/encrypted_transport.cpp
     src/crypto/chachapoly.cpp
     src/crypto/hmac_sha256.cpp
+    src/crypto/random.cpp
+    src/crypto/curve25519.cpp
+    src/crypto/cpace.cpp
+    src/crypto/noise.cpp
+    src/crypto/third_party/monocypher/monocypher.c
+    src/crypto/third_party/monocypher/monocypher-ed25519.c
+    src/pairing.cpp
     src/connection_token.cpp
     src/rate_limiter.cpp
     src/network_log.cpp
@@ -73,7 +80,7 @@ target_include_directories(
 
 # Platform detection & compiler flags
 if(WIN32)
-    target_link_libraries(campello_net PUBLIC ws2_32 iphlpapi) # mDNS sockets and interfaces
+    target_link_libraries(campello_net PUBLIC ws2_32 iphlpapi bcrypt) # mDNS sockets and interfaces; random bytes
     target_compile_definitions(campello_net PUBLIC CAMPELLO_NET_PLATFORM_WIN32)
 elseif(ANDROID)
     target_compile_definitions(campello_net PUBLIC CAMPELLO_NET_PLATFORM_ANDROID)

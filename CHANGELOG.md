@@ -5,6 +5,21 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.6.0] - 2026-12-09
+
+### Added
+- **Pairing and encrypted sessions** (`pairing.hpp`, `PAIRING_PROPOSAL.md`). Two devices pair once with a short code: one shows it (`pairing::random_code()`), the other is given it.
+  - Pairing: `PairingInitiator` and `PairingResponder` run CPace with X25519 and SHA-512 (draft-irtf-cfrg-cpace-16), one message each way. Both get the same pairing key only if the codes matched, and an eavesdropper can't test codes offline. Each side's id travels in the clear and is bound into the key.
+  - Sessions: `SessionInitiator` and `SessionResponder` run Noise `NNpsk0_25519_ChaChaPoly_SHA256` with the pairing key, one message each way. Fresh keys every connection, with forward secrecy. A wrong key, so a wrong code at pairing, fails at the responder. The session start names the initiator, so the responder can look its key up.
+  - Socket-free: each side makes and reads bytes, which the caller sends over its transport, then wraps that transport in `EncryptedTransport`.
+- `EncryptedTransport(inner, client_to_server, server_to_client)`: a key for each direction, as a key exchange gives them.
+- `crypto::random_bytes()` (the OS's secure random source), `crypto::hkdf_sha256()` (RFC 5869), `crypto::x25519()`, `crypto::elligator2_curve25519()`, `crypto::sha512()`, `crypto::cpace::`, `crypto::NoiseNNpsk0`.
+- **Monocypher 4.0.2, vendored** (`src/crypto/third_party/monocypher/`, BSD-2-Clause or CC0) for X25519, Elligator2 and SHA-512 only. The project now enables C as well as C++. Windows also links `bcrypt`.
+- Tests: `test_pairing.cpp`, with the RFC 5869 and RFC 7748 vectors, the CPace draft's X25519 vectors (low-order points included), Noise's `NNpsk0` vector from cacophony (handshake and transport messages), and pairing end to end over `LoopbackTransport`. `test_crypto.cpp` cross-checks ChaCha20-Poly1305 against Monocypher's on 64 random keys and lengths.
+
+### Fixed
+- **ChaCha20-Poly1305 computed wrong tags for most keys.** Poly1305 cleared one low bit of r's bytes 4, 8 and 12 instead of two, and its final step skipped the full carry and the reduction mod 2^130 - 5. The RFC 8439 vector in the tests used a key that hid both. `EncryptedTransport` worked between two campello_net peers, as both computed the same wrong tags, but **encrypted traffic doesn't interoperate with 0.5.0 or older**: upgrade both ends together.
+
 ## [0.5.0] - 2026-12-09
 
 ### Added
