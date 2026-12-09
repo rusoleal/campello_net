@@ -2,6 +2,7 @@
 
 #include "campello_net/discovery/mdns_engine.hpp"
 #include "campello_net/discovery/mdns_socket.hpp"
+#include "multicast_lock.hpp"
 
 #include <map>
 #include <random>
@@ -21,10 +22,14 @@ std::uint32_t seed() {
 struct Link {
     Sockets sockets;
     std::unique_ptr<Engine> engine;
+    /// Android: phones on Wi-Fi drop incoming multicast without it.
+    std::unique_ptr<MulticastHold> hold;
     Clock::time_point next_scan{};
 
     bool open(std::string& error) {
+        hold = std::make_unique<MulticastHold>();
         if (!sockets.open(error)) {
+            hold.reset();
             return false;
         }
         engine = std::make_unique<Engine>(host_label(system_host_name()), seed());
@@ -60,6 +65,7 @@ struct Link {
     void close() {
         sockets.close();
         engine.reset();
+        hold.reset();
     }
 };
 

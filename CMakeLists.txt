@@ -2,7 +2,7 @@ cmake_minimum_required(VERSION 3.25)
 
 project(
     campello_net
-    VERSION 0.6.1
+    VERSION 0.7.0
     DESCRIPTION "Multiplayer networking library for the Campello game engine"
     LANGUAGES C CXX
 )
@@ -56,6 +56,7 @@ if(NOT CMAKE_SYSTEM_NAME STREQUAL "Emscripten")
         src/discovery/mdns_engine.cpp
         src/discovery/mdns_socket.cpp
         src/discovery/mdns_service.cpp
+        src/android/multicast_lock.cpp
     )
     if(APPLE)
         list(APPEND CAMPELLO_NET_SOURCES src/discovery/service_discovery_apple.cpp)
@@ -84,6 +85,7 @@ if(WIN32)
     target_compile_definitions(campello_net PUBLIC CAMPELLO_NET_PLATFORM_WIN32)
 elseif(ANDROID)
     target_compile_definitions(campello_net PUBLIC CAMPELLO_NET_PLATFORM_ANDROID)
+    target_link_libraries(campello_net PUBLIC log) # the multicast lock's notes
 elseif(IOS)
     target_compile_definitions(campello_net PUBLIC CAMPELLO_NET_PLATFORM_IOS)
 elseif(APPLE)
