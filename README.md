@@ -1,6 +1,6 @@
 # campello_net
 
-[![Version](https://img.shields.io/badge/version-0.3.0-blue.svg)](https://github.com/rusoleal/campello_net/releases)
+[![Version](https://img.shields.io/badge/version-0.4.0-blue.svg)](https://github.com/rusoleal/campello_net/releases)
 
 Advanced multiplayer networking library for the [Campello](https://github.com/rusoleal/campello) game engine ecosystem.
 
@@ -67,6 +67,27 @@ Advanced multiplayer networking library for the [Campello](https://github.com/ru
 3. **Opt-In Complexity** — Use raw messages for simple games; enable full prediction and snapshots for competitive titles.
 4. **Transport Agnostic** — Swap UDP for loopback or an encrypted wrapper without changing game code.
 
+### Service discovery (DNS-SD)
+
+`discovery::ServiceAdvertiser` publishes a service over multicast DNS, and `discovery::ServiceBrowser` finds services of a type: your own, or other devices' (Chromecasts are `_googlecast._tcp`). A service is reported once its host, port, TXT record and addresses are known. Callbacks fire inside `poll()`. macOS and iOS for now (the system's dns_sd); Windows, Android and Linux next (`SERVICE_DISCOVERY_PROPOSAL.md`). iOS apps list the types in `NSBonjourServices` and need `NSLocalNetworkUsageDescription`.
+
+```cpp
+#include <campello_net/discovery/service_discovery.hpp>
+
+using namespace systems::leal::campello_net::discovery;
+
+ServiceAdvertiser viewer;
+std::string error;
+viewer.start({"Stage left TV", "_campello-fui._tcp", 7400, {{"id", "3f2a"}}}, error);
+
+ServiceBrowser browser;
+browser.on_found([](const ServiceInfo& s) { /* s.name, s.addresses, s.txt */ });
+browser.on_lost([](const ServiceInfo& s) { /* gone */ });
+browser.start("_googlecast._tcp", error);
+
+while (running) { viewer.poll(); browser.poll(); }
+```
+
 ### Plain UDP
 
 For protocols other programs speak (OSC, Art-Net, sACN), `transport::UdpSocket` sends and receives datagrams as they are, with no campello_net header. `receive_from()` can wait up to a timeout, so a listener thread blocks on it instead of spinning:
@@ -98,7 +119,7 @@ include(FetchContent)
 FetchContent_Declare(
   campello_net
   GIT_REPOSITORY https://github.com/rusoleal/campello_net.git
-  GIT_TAG        v0.3.0   # Pin to a release; use 'main' for latest
+  GIT_TAG        v0.4.0   # Pin to a release; use 'main' for latest
 )
 FetchContent_MakeAvailable(campello_net)
 

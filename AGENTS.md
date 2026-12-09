@@ -80,7 +80,8 @@ campello_net/
 │   │   ├── input_buffer.hpp             # Server-side input ring buffer
 │   │   └── lag_compensator.hpp          # Lag compensation / rewind tick history
 │   ├── discovery/
-│   │   └── lan_discovery.hpp            # UDP broadcast LAN service discovery
+│   │   ├── lan_discovery.hpp            # UDP broadcast LAN service discovery
+│   │   └── service_discovery.hpp        # DNS-SD (mDNS) advertise and browse
 │   ├── crypto/
 │   │   ├── chachapoly.hpp               # ChaCha20-Poly1305 (RFC 8439)
 │   │   └── hmac_sha256.hpp              # HMAC-SHA256 helper
@@ -97,7 +98,10 @@ campello_net/
 │   │   ├── encrypted_transport.cpp      # Encryption wrapper implementation
 │   │   └── network_simulator.cpp        # Network simulator implementation
 │   ├── discovery/
-│   │   └── lan_discovery.cpp            # Beacon broadcast + listen
+│   │   ├── lan_discovery.cpp            # Beacon broadcast + listen
+│   │   ├── service_discovery_common.cpp # Service types, TXT records
+│   │   ├── service_discovery_apple.cpp  # dns_sd (macOS, iOS)
+│   │   └── service_discovery_unsupported.cpp # Elsewhere, until their backends
 │   ├── prediction/
 │   │   └── lag_compensator.cpp          # Rewind tick + snapshot lookup
 │   ├── crypto/
