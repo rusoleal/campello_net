@@ -10,7 +10,7 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 ### Added
 - **Our own mDNS engine** for service discovery on Windows, Android and Linux (`SERVICE_DISCOVERY_PROPOSAL.md`): `ServiceAdvertiser` and `ServiceBrowser` work there now, through `discovery::mdns::Advertiser` and `Browser`. It probes and renames on conflict (instance "Name (2)", host "host-2", simultaneous probes tie-broken), announces, answers with the receiving interface's addresses (known answers left out, one-shot resolvers answered by unicast), says goodbye; browses with backoff and known answers, resolves, caches with cache-flush, refreshes, and loses a service on goodbye or expiry. One socket per address family on port 5353, shared with the system's responder, the interface of each packet from `IP_PKTINFO` (`WSARecvMsg` on Windows). Also built on Apple platforms, where tests run it against mDNSResponder. Windows links `ws2_32` and `iphlpapi`.
 - `discovery::mdns`: the message codec (`mdns_message.hpp`), the socket-free engine (`mdns_engine.hpp`), sockets and interfaces (`mdns_socket.hpp`).
-- Tests: `test_mdns_message.cpp`, `test_mdns_engine.cpp` (a fake network and clock), `test_mdns_service.cpp` (real sockets on every CI OS; with mDNSResponder on macOS).
+- Tests: `test_mdns_message.cpp`, `test_mdns_engine.cpp` (a fake network and clock), `test_mdns_service.cpp` (real sockets on Windows and Linux CI; on macOS also against mDNSResponder, where they stop with a warning if the process has no local network access, as on CI runners).
 
 ### Changed
 - Windows uses the engine, not the system's `windns.h` as first proposed: no renaming on conflict there, host and addresses passed in by hand, and fragile cancellation.
