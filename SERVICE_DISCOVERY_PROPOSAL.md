@@ -6,7 +6,7 @@
 
 `LanDiscovery` broadcasts our own beacon. It's fine between our own programs, but:
 
-- **Nobody else speaks it.** Chromecasts (and printers, AirPlay, Syphon-less media servers) advertise with DNS-SD over multicast DNS (RFC 6762, RFC 6763). Finding them means speaking DNS-SD.
+- **Nobody else speaks it.** Chromecasts (and printers, AirPlay receivers, NDI senders) advertise with DNS-SD over multicast DNS (RFC 6762, RFC 6763). Finding them means speaking DNS-SD.
 - **iOS won't let it run.** Sending or receiving raw broadcast or multicast on iOS needs the `com.apple.developer.networking.multicast` entitlement, which Apple grants by request. Bonjour through the system needs none, only `NSLocalNetworkUsageDescription` and `NSBonjourServices` in Info.plist.
 - **One name per service**, conflicts, TXT records, services going away cleanly: DNS-SD has all of these.
 
