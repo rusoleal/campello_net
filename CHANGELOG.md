@@ -5,6 +5,19 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.5.0] - 2026-12-09
+
+### Added
+- **Our own mDNS engine** for service discovery on Windows, Android and Linux (`SERVICE_DISCOVERY_PROPOSAL.md`): `ServiceAdvertiser` and `ServiceBrowser` work there now, through `discovery::mdns::Advertiser` and `Browser`. It probes and renames on conflict (instance "Name (2)", host "host-2", simultaneous probes tie-broken), announces, answers with the receiving interface's addresses (known answers left out, one-shot resolvers answered by unicast), says goodbye; browses with backoff and known answers, resolves, caches with cache-flush, refreshes, and loses a service on goodbye or expiry. One socket per address family on port 5353, shared with the system's responder, the interface of each packet from `IP_PKTINFO` (`WSARecvMsg` on Windows). Also built on Apple platforms, where tests run it against mDNSResponder. Windows links `ws2_32` and `iphlpapi`.
+- `discovery::mdns`: the message codec (`mdns_message.hpp`), the socket-free engine (`mdns_engine.hpp`), sockets and interfaces (`mdns_socket.hpp`).
+- Tests: `test_mdns_message.cpp`, `test_mdns_engine.cpp` (a fake network and clock), `test_mdns_service.cpp` (real sockets on every CI OS; with mDNSResponder on macOS).
+
+### Changed
+- Windows uses the engine, not the system's `windns.h` as first proposed: no renaming on conflict there, host and addresses passed in by hand, and fragile cancellation.
+
+### Known issues
+- Android: no Wi-Fi multicast lock yet, so phones that filter multicast miss queries and announcements.
+
 ## [0.4.0] - 2026-12-09
 
 ### Added

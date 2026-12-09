@@ -33,14 +33,6 @@ std::string unique_name(const std::string& base) {
     return base + " " + std::to_string(random() % 1000000);
 }
 
-bool supported() {
-#ifdef __APPLE__
-    return true;
-#else
-    return false;
-#endif
-}
-
 } // namespace
 
 TEST_CASE("Service types follow RFC 6335") {
@@ -129,13 +121,7 @@ TEST_CASE("A browser finds, updates and loses an advertised service") {
     ServiceBrowser browser;
     std::string error;
     const std::string name = unique_name("campello_net test");
-    const bool advertising = advertiser.start({name, "_cnettest._tcp", 45678, {{"id", "one"}}}, error);
-    if (!supported()) {
-        CHECK_FALSE(advertising);
-        CHECK(error == "service discovery isn't available on this platform yet");
-        return; // No backend here yet (and SKIP() fails under ctest).
-    }
-    REQUIRE(advertising);
+    REQUIRE(advertiser.start({name, "_cnettest._tcp", 45678, {{"id", "one"}}}, error));
     std::string registered;
     advertiser.on_registered([&](const std::string& n) {
         registered = n;
@@ -203,9 +189,6 @@ TEST_CASE("A browser finds, updates and loses an advertised service") {
 }
 
 TEST_CASE("Stopping from a callback is safe") {
-    if (!supported()) {
-        return; // Checked by the test above.
-    }
     ServiceAdvertiser advertiser;
     ServiceBrowser browser;
     std::string error;

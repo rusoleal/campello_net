@@ -1,6 +1,6 @@
 # Service discovery (DNS-SD over mDNS): proposal
 
-**Status: agreed; step 1 (the API and the Apple backend) built in 0.4.0.** Asked for by campello_fui's network viewers (its `docs/VIEWERS.md`, D-050): viewers advertise themselves and wait; the app browses for them, and for Chromecasts, and connects.
+**Status: agreed. Built: the API and the Apple backend (0.4.0); our own mDNS engine for Windows, Android and Linux (0.5.0). Next: Android's multicast lock.** Asked for by campello_fui's network viewers (its `docs/VIEWERS.md`, D-050): viewers advertise themselves and wait; the app browses for them, and for Chromecasts, and connects.
 
 ## Why not `LanDiscovery`
 
@@ -95,25 +95,26 @@ Both are `poll()`ed every frame or every 100 ms, like `LanDiscovery`. An app may
 | Platform | Backend | Notes |
 |---|---|---|
 | macOS, iOS | **The system's `dns_sd`** (`DNSServiceRegister`, `DNSServiceBrowse`, `DNSServiceResolve`, `DNSServiceGetAddrInfo`; libSystem) | `poll()` checks each ref's socket (`DNSServiceRefSockFD`) without blocking and calls `DNSServiceProcessResult`. The only option on iOS; on the Mac, mDNSResponder owns port 5353 anyway. Apps need `NSLocalNetworkUsageDescription`, and on iOS `NSBonjourServices` listing every type they advertise or browse (macOS 15 asks for local network access too). |
-| Windows 10 1809+ | **The system's `windns.h`** (`DnsServiceRegister`, `DnsServiceBrowse`, `DnsServiceResolve`; dnsapi) | Its callbacks run on system threads: they queue results under a mutex, and `poll()` delivers them. |
-| Android, Linux | **Our own mDNS engine**, in campello_net, over `UdpSocket` on 224.0.0.251 / ff02::fb port 5353 | See below. |
+| Windows, Android, Linux | **Our own mDNS engine**, in campello_net, on 224.0.0.251 / ff02::fb port 5353 (`mdns_engine.hpp`, `mdns_socket.hpp`, `mdns_service.hpp`) | See below. Built on Apple platforms too (not used there), so it's tested against mDNSResponder. |
 | Emscripten | Not built | Browsers can't. |
 
-### Why our own engine on Android and Linux
+### Why our own engine on Windows, Android and Linux
 
-- **Android**'s system route is `NsdManager`, a Java API: callbacks on its own threads, one resolve at a time before Android 14, TXT records missing from browse results on older versions. Our engine behaves the same on every version, and is tested on the CI's Linux runner. It needs a Wi-Fi multicast lock (`WifiManager.MulticastLock`, Java) or many phones drop incoming multicast: campello_net takes the `JavaVM` once (`campello_net::android::set_java_vm()`, as campello_widgets' `setAndroidJavaVM()`) and holds the lock while an advertiser or browser runs. Without the VM it still works on Ethernet (Android TV boxes) and on phones that don't filter. The app needs the `CHANGE_WIFI_MULTICAST_STATE` permission.
+- **Windows**' system route is `windns.h` (`DnsServiceRegister`, `DnsServiceBrowse`; Windows 10 1809+). Dropped after the first design (agreed 2026-12-09): it doesn't rename on a name conflict, needs the host name and addresses passed in, can only change a TXT record by registering again, and calls back on its own threads with cancellations whose lifetimes are easy to get wrong. Our engine shares port 5353 with Windows' own mDNS responder (`SO_REUSEADDR`), as browsers do.
+
+- **Android**'s system route is `NsdManager`, a Java API: callbacks on its own threads, one resolve at a time before Android 14, TXT records missing from browse results on older versions. Our engine behaves the same on every version, and is tested on the CI's Linux runner. It needs a Wi-Fi multicast lock (`WifiManager.MulticastLock`, Java) or many phones drop incoming multicast: campello_net will take the `JavaVM` once (`campello_net::android::set_java_vm()`, as campello_widgets' `setAndroidJavaVM()`) and hold the lock while an advertiser or browser runs: next, tested on a phone with campello_fui's Android viewer. Without the VM it still works on Ethernet (Android TV boxes) and on phones that don't filter. The app needs the `CHANGE_WIFI_MULTICAST_STATE` permission.
 - **Linux**'s system route is Avahi over D-Bus: an LGPL library and a daemon that isn't always there (containers, minimal images). Our engine shares port 5353 with Avahi when it runs (`SO_REUSEPORT`), as other mDNS libraries do.
 
 ### What the engine does
 
 Only what DNS-SD on a LAN needs (RFC 6762 / 6763), no wide-area DNS:
 
-- **Messages**: DNS packets with name compression; PTR, SRV, TXT, A and AAAA records; the cache-flush and unicast-response bits.
-- **Advertising**: probe the name three times, 250 ms apart, and rename on conflict ("Name (2)"); announce twice, a second apart; answer queries (multicast, or unicast when asked), with the SRV, TXT and addresses as additional records; goodbye (TTL 0) on stop; re-announce when the TXT changes or an interface's address does.
-- **Browsing**: query at 1 s, 2 s, 4 s... up to an hour; known-answer suppression; a cache with TTLs, refreshed at 80% of a record's life; services reported once SRV, TXT and an address are in; lost on goodbye or expiry.
-- **Interfaces**: every up, multicast-capable interface, IPv4 and IPv6; rescanned every few seconds.
+- **Messages**: DNS packets with name compression; PTR, SRV, TXT, A, AAAA and NSEC records; the cache-flush and unicast-response bits.
+- **Advertising**: probe the instance and host names three times, 250 ms apart, renaming on conflict ("Name (2)", "host-2") and breaking ties between simultaneous probes; announce twice, a second apart; answer queries with the receiving interface's addresses, the SRV, TXT and addresses as additional records, NSEC for a missing address family, known answers left out, no record multicast twice in a second on an interface, and one-shot (legacy unicast) resolvers answered by unicast; goodbye (TTL 0) on stop; re-announce when the TXT changes or the interfaces do.
+- **Browsing**: query at 1 s, 2 s, 4 s... up to an hour, with known answers; ask for a service's SRV, TXT and addresses when they're missing; a cache with TTLs and cache-flush, refreshed at 80% and 90% of a record's life; services reported once SRV, TXT and an address are in; lost on goodbye (in a second) or expiry (two minutes after an unplugged device's SRV and addresses).
+- **Interfaces**: every interface that is up, running and multicast-capable, not loopback or point-to-point, IPv4 and IPv6; one socket per family, the receiving interface from `IP_PKTINFO` / `IPV6_PKTINFO` (`WSARecvMsg` on Windows); rescanned every 5 seconds.
 
-Tests: the message encoder and decoder against packets captured from real devices (a Chromecast, macOS' mDNSResponder); the engine's state machines against a fake clock and a loopback network (two engines in one process: probe, conflict, rename, announce, query, expiry); and, on each CI OS, an advertiser and a browser in one process through the real backend.
+Tests: the message encoder and decoder (round trips, a packet written by hand, malformed packets; checked by hand against replies from real Chromecasts); the engine against a fake clock and network (`tests/test_mdns_engine.cpp`: found, late browser, instance and host conflicts, simultaneous probes, TXT update, goodbye, expiry, traffic over ten minutes, unicast replies, known answers, IPv6); and on each CI OS an advertiser and a browser in one process over real sockets, plus, on macOS, the engine and mDNSResponder finding each other both ways (`tests/test_mdns_service.cpp`).
 
 ## IPv6
 
@@ -121,12 +122,11 @@ Tests: the message encoder and decoder against packets captured from real device
 
 ## Version
 
-campello_net 0.4.0 (new API, nothing removed).
+campello_net 0.4.0 (new API, nothing removed); 0.5.0 for the engine.
 
 ## Order
 
-1. The API and the Apple backend, with the in-process test on macOS and iOS builds.
-2. Windows.
-3. The mDNS engine, on Linux, then Android with the multicast lock.
-
-campello_fui's first viewers are the Mac and Android, so it can start on 1 and use 3 when it lands.
+1. The API and the Apple backend, with the in-process test on macOS and iOS builds. Done (0.4.0).
+2. ~~Windows through `windns`~~: replaced by 3.
+3. The mDNS engine, on Windows, Android and Linux. Done (0.5.0).
+4. Android's multicast lock, with campello_fui's Android viewer.
