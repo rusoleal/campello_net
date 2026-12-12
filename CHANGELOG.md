@@ -5,6 +5,12 @@ All notable changes to this project will be documented in this file.
 The format is based on [Keep a Changelog](https://keepachangelog.com/en/1.1.0/),
 and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0.html).
 
+## [0.7.1] - 2026-12-12
+
+### Fixed
+- **`UdpTransport`: a client whose handshake was lost stayed connecting for ever.** `connect()` sent the handshake once; if that packet was dropped (Wi-Fi), `is_connected()` never turned true and nothing said so. A connecting client now sends it again every 250 ms until the server answers (dropped like any silent connection after 5 s). campello_fui's `campello_fui_cli play` hung this way, printing nothing.
+- **Connected transports bounced handshakes back and forth for as long as they were connected.** Each side answered every handshake, the other side's answers included. Now only a server answers (each handshake, so a client's resends are answered too); a client answers none. A 0.7.0 client with a 0.7.1 server still bounces them until the client is upgraded.
+
 ## [0.7.0] - 2026-12-09
 
 ### Added

@@ -357,6 +357,82 @@ TEST_CASE("RTT is measured after reliable exchange", "[transport]") {
     REQUIRE(rtt < 0.5f);
 }
 
+namespace {
+
+/// A fake peer on a plain socket: counts the transport's handshakes and
+/// answers them when told to.
+struct HandshakePeer {
+    UdpSocket socket;
+    Address transport_address;
+    int handshakes = 0;
+
+    explicit HandshakePeer(std::uint16_t port) { REQUIRE(socket.open(Address(port))); }
+
+    /// Reads for `ms`, polling `transport` (and answering each handshake if `answer`).
+    void run(UdpTransport& transport, int ms, bool answer) {
+        const auto until = std::chrono::steady_clock::now() + std::chrono::milliseconds(ms);
+        while (std::chrono::steady_clock::now() < until) {
+            transport.poll();
+            std::array<std::uint8_t, 1500> buffer{};
+            Address from;
+            while (auto n = socket.receive_from(buffer, from)) {
+                PacketHeader hdr;
+                if (*n < PacketHeader::SIZE || !hdr.deserialize(buffer.data(), PacketHeader::SIZE))
+                    continue;
+                if (hdr.packet_type != static_cast<std::uint8_t>(PacketType::Handshake))
+                    continue;
+                ++handshakes;
+                transport_address = from;
+                if (answer)
+                    send_handshake(from);
+            }
+            std::this_thread::sleep_for(std::chrono::milliseconds(1));
+        }
+    }
+
+    void send_handshake(const Address& to) {
+        PacketHeader hdr;
+        hdr.packet_type = static_cast<std::uint8_t>(PacketType::Handshake);
+        hdr.set_reliability(PacketReliability::Unreliable);
+        std::array<std::uint8_t, PacketHeader::SIZE> bytes{};
+        REQUIRE(hdr.serialize(bytes.data(), bytes.size()));
+        REQUIRE(socket.send_to(to, bytes));
+    }
+};
+
+} // namespace
+
+TEST_CASE("A client resends its handshake until it's answered", "[transport][handshake]") {
+    // Lost handshakes: nobody answers at first, as when the packet is dropped.
+    HandshakePeer server(17790);
+    UdpTransport client;
+    REQUIRE(client.connect(Address("127.0.0.1", 17790)));
+    server.run(client, 1000, false);
+    REQUIRE(server.handshakes >= 3);
+    REQUIRE_FALSE(client.is_connected());
+
+    // Answered: connected, and no more handshakes (nor answers to ours).
+    server.run(client, 300, true);
+    REQUIRE(client.is_connected());
+    const int sent = server.handshakes;
+    server.run(client, 500, true);
+    REQUIRE(server.handshakes == sent);
+}
+
+TEST_CASE("A server answers each handshake once", "[transport][handshake]") {
+    // The client's resends get an answer each; the server never starts a
+    // handshake exchange of its own (they used to bounce back and forth).
+    UdpTransport server;
+    REQUIRE(server.bind(Address(17791)));
+    HandshakePeer client(17792);
+    client.send_handshake(Address("127.0.0.1", 17791));
+    client.run(server, 300, false);
+    REQUIRE(client.handshakes == 1);
+    client.send_handshake(Address("127.0.0.1", 17791));
+    client.run(server, 300, false);
+    REQUIRE(client.handshakes == 2);
+}
+
 #endif // CAMPELLO_NET_PLATFORM_WASM
 
 // ── LoopbackTransport tests ─────────────────────────────────────────────────

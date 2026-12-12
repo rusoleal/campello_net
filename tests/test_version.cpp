@@ -4,7 +4,7 @@
 using namespace systems::leal::campello_net;
 
 TEST_CASE("Version string is correct", "[version]") {
-    REQUIRE(version_string() == "0.7.0");
+    REQUIRE(version_string() == "0.7.1");
 }
 
 TEST_CASE("Version components are correct", "[version]") {

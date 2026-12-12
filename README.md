@@ -1,6 +1,6 @@
 # campello_net
 
-[![Version](https://img.shields.io/badge/version-0.7.0-blue.svg)](https://github.com/rusoleal/campello_net/releases)
+[![Version](https://img.shields.io/badge/version-0.7.1-blue.svg)](https://github.com/rusoleal/campello_net/releases)
 
 Advanced multiplayer networking library for the [Campello](https://github.com/rusoleal/campello) game engine ecosystem.
 
@@ -145,7 +145,7 @@ include(FetchContent)
 FetchContent_Declare(
   campello_net
   GIT_REPOSITORY https://github.com/rusoleal/campello_net.git
-  GIT_TAG        v0.7.0   # Pin to a release; use 'main' for latest
+  GIT_TAG        v0.7.1   # Pin to a release; use 'main' for latest
 )
 FetchContent_MakeAvailable(campello_net)
 
