@@ -73,6 +73,11 @@ constexpr std::size_t SEND_WINDOW = 256;
 constexpr std::uint16_t RECEIVE_WINDOW = 1024;
 /// A reliable packet unacknowledged this long (seconds) ends the connection.
 constexpr double GIVE_UP_AFTER = 10.0;
+/// A connecting client sends its handshake again this often (seconds) until
+/// the server answers, so one lost packet doesn't leave it connecting for
+/// ever. With no answer at all it's dropped like any silent connection (5 s,
+/// cleanup_connections).
+constexpr double HANDSHAKE_RESEND = 0.25;
 
 /// `a` comes after `b`, in sequence space (wrapping).
 [[nodiscard]] bool sequence_after(std::uint16_t a, std::uint16_t b) noexcept {
@@ -701,7 +706,11 @@ void UdpTransport::Impl::process_packet(const Address& from, const PacketHeader&
         if (conn.state == Connection::State::Connecting) {
             conn.state = Connection::State::Connected;
         }
-        send_handshake(from);
+        // The server answers every handshake (a client resends until one
+        // arrives); a client answers none, or the two would bounce them
+        // back and forth for as long as they're connected.
+        if (mode_ == Mode::Server)
+            send_handshake(from);
         return;
     }
     if (pkt_type == PacketType::Disconnect) {
@@ -780,6 +789,7 @@ bool UdpTransport::connect(const Address& address) {
     conn.address = address;
     conn.state = Impl::Connection::State::Connecting;
     conn.last_recv_time = impl_->now();
+    conn.last_send_time = conn.last_recv_time;
     impl_->connections_.push_back(std::move(conn));
 
     impl_->send_handshake(address);
@@ -883,6 +893,11 @@ void UdpTransport::poll() {
     }
 
     for (auto& conn : impl_->connections_) {
+        if (impl_->mode_ == Impl::Mode::Client && conn.state == Impl::Connection::State::Connecting &&
+            t - conn.last_send_time >= HANDSHAKE_RESEND) {
+            impl_->send_handshake(conn.address);
+            conn.last_send_time = t;
+        }
         if (conn.state == Impl::Connection::State::Connected) {
             impl_->flush_queued(conn, t);
             impl_->resend_pending(conn, t);
