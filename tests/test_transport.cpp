@@ -366,7 +366,9 @@ struct HandshakePeer {
     Address transport_address;
     int handshakes = 0;
 
-    explicit HandshakePeer(std::uint16_t port) { REQUIRE(socket.open(Address(port))); }
+    explicit HandshakePeer(std::uint16_t port) {
+        REQUIRE(socket.open(Address(port)));
+    }
 
     /// Reads for `ms`, polling `transport` (and answering each handshake if `answer`).
     void run(UdpTransport& transport, int ms, bool answer) {
